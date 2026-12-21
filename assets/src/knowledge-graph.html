@@ -1,0 +1,196 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Space Grotesk'; src: url('fonts/SpaceGrotesk.ttf') format('truetype'); font-weight: 300 700; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1400px; height: 820px; overflow: hidden; background: #05070f; font-family: 'Inter', sans-serif; color: #E8ECF8; }
+  .stage { position: relative; width: 1400px; height: 820px; overflow: hidden;
+    background:
+      radial-gradient(820px 480px at 6% 4%, rgba(52,211,153,.14), transparent 60%),
+      radial-gradient(820px 500px at 96% 0%, rgba(34,211,238,.12), transparent 60%),
+      radial-gradient(900px 560px at 55% 116%, rgba(124,58,237,.22), transparent 62%),
+      linear-gradient(150deg, #04060e 0%, #070b1a 50%, #0a0e24 100%);
+  }
+  .grid { position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 36%, black 8%, transparent 80%);
+    mask-image: radial-gradient(ellipse at 50% 36%, black 8%, transparent 80%);
+  }
+  .noise { position: absolute; inset: 0; opacity: .25; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.55'/></svg>");
+  }
+  .vignette { position: absolute; inset: 0; box-shadow: inset 0 180px 180px 40px rgba(0,0,0,.5); pointer-events: none; }
+
+  header { position: absolute; left: 48px; top: 38px; right: 48px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+    background: rgba(52,211,153,.10); border: 1px solid rgba(52,211,153,.28);
+    font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 1.8px; color: #6EE7B7; }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: #34D399; box-shadow: 0 0 8px #34D399; }
+  h1 { margin-top: 13px; font-family: 'Space Grotesk'; font-weight: 700; font-size: 46px; letter-spacing: -1.6px; line-height: 1.05;
+    background: linear-gradient(180deg, #ffffff 30%, #b9c6ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin-top: 8px; font-size: 16px; color: #8FA0BE; letter-spacing: -.1px; }
+
+  .rail { position: absolute; left: 82px; right: 82px; top: 190px; height: 2px;
+    background: linear-gradient(90deg, rgba(34,211,238,.0), rgba(34,211,238,.55) 12%, rgba(52,211,153,.55) 55%, rgba(251,191,36,.55) 88%, rgba(251,191,36,0)); }
+
+  .card { position: absolute; top: 210px; width: 196px; height: 372px; border-radius: 22px; padding: 18px 16px;
+    background: linear-gradient(170deg, rgba(21,30,60,.95), rgba(8,13,30,.96));
+    border: 1px solid rgba(255,255,255,.10); box-shadow: 0 22px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .card .dot { position: absolute; left: 50%; top: -24px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%;
+    background: #0a1022; border: 3px solid #22D3EE; box-shadow: 0 0 14px rgba(34,211,238,.7); }
+  .card .recipe { font-family: 'JetBrains Mono'; font-size: 11.5px; letter-spacing: 1.2px; color: #6EE7B7; }
+  .card .verb { margin-top: 8px; font-family: 'Space Grotesk'; font-weight: 700; font-size: 27px; letter-spacing: .4px; color: #FFFFFF; }
+  .card .q { margin-top: 10px; font-size: 12.5px; line-height: 1.45; color: #A7B4CE; min-height: 74px; }
+  .card .sl { margin-top: 4px; font-family: 'JetBrains Mono'; font-size: 9.5px; letter-spacing: 1.4px; color: #5D6B88; }
+  .chips { margin-top: 8px; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+  .v { font-family: 'JetBrains Mono'; font-size: 10.5px; font-weight: 600; letter-spacing: .6px; padding: 4px 8px; border-radius: 7px;
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); white-space: nowrap; }
+  .v.ok { color: #6EE7B7; border-color: rgba(52,211,153,.35); background: rgba(52,211,153,.10); }
+  .v.no { color: #FDA4AF; border-color: rgba(251,113,133,.35); background: rgba(251,113,133,.10); }
+  .v.wa { color: #FCD34D; border-color: rgba(251,191,36,.35); background: rgba(251,191,36,.10); }
+  .v.vi { color: #C4B5FD; border-color: rgba(167,139,250,.35); background: rgba(167,139,250,.10); }
+  .v.gr { color: #94A3B8; border-color: rgba(148,163,184,.30); background: rgba(148,163,184,.08); }
+
+  .loop { position: absolute; left: 82px; top: 590px; right: 82px; height: 124px; }
+  .loop .lbl { position: absolute; left: 50%; top: 28px; transform: translateX(-50%);
+    font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 1px; color: #9FB0CC; white-space: nowrap;
+    background: #070b1a; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.08); }
+
+  .note { position: absolute; left: 48px; right: 48px; top: 730px; text-align: center; font-size: 14px; color: #8FA0BE; }
+  .note code { font-family: 'JetBrains Mono'; font-size: 12.5px; color: #A5B4FC; background: rgba(165,180,252,.08); padding: 2px 6px; border-radius: 6px; }
+  footer { position: absolute; left: 48px; right: 48px; bottom: 24px; display: flex; justify-content: space-between;
+    font-family: 'JetBrains Mono'; font-size: 10.5px; color: #56637F; letter-spacing: .4px; }
+  footer b { color: #8B9AB8; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="grid"></div>
+  <div class="noise"></div>
+
+  <header>
+    <div class="pill"><i></i>KNOWLEDGE GRAPH · 0.5.0</div>
+    <h1>The life of a fact.</h1>
+    <div class="sub">Six recipes for building and maintaining a knowledge graph — type it, gate it, assert it, merge it, resolve it, maintain it.</div>
+  </header>
+
+  <div class="rail"></div>
+
+  <!-- 1 type -->
+  <div class="card" style="left:82px;">
+    <div class="dot" style="border-color:#22D3EE; box-shadow:0 0 14px rgba(34,211,238,.7);"></div>
+    <div class="recipe">kg_type</div>
+    <div class="verb">TYPE</div>
+    <div class="q">Which type in the ontology does this entity or relation get? Your <b>types</b> are the options.</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">Place · Person · …</span>
+      <span class="v vi">NEW_TYPE</span>
+      <span class="v wa">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- 2 ingest -->
+  <div class="card" style="left:290px;">
+    <div class="dot" style="border-color:#34D399; box-shadow:0 0 14px rgba(52,211,153,.7);"></div>
+    <div class="recipe">kg_ingest</div>
+    <div class="verb">INGEST</div>
+    <div class="q">Should this extracted item enter the graph? In scope, grounded in the source, durable, not already there.</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">ADD</span>
+      <span class="v gr">SKIP</span>
+      <span class="v no">QUARANTINE</span>
+      <span class="v wa">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- 3 assert -->
+  <div class="card" style="left:498px;">
+    <div class="dot" style="border-color:#34D399; box-shadow:0 0 14px rgba(52,211,153,.7);"></div>
+    <div class="recipe">kg_assert</div>
+    <div class="verb">ASSERT</div>
+    <div class="q">Should this relation (subject — predicate → object) be asserted? Supported, plausible, not contradicted.</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">ASSERT</span>
+      <span class="v no">REJECT</span>
+      <span class="v wa">CONFLICT</span>
+      <span class="v vi">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- 4 merge -->
+  <div class="card" style="left:706px;">
+    <div class="dot" style="border-color:#A78BFA; box-shadow:0 0 14px rgba(167,139,250,.7);"></div>
+    <div class="recipe">kg_merge</div>
+    <div class="verb">MERGE</div>
+    <div class="q">Are these two nodes the same real-world entity? Names, aliases, attributes and types.</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">MERGE</span>
+      <span class="v gr">KEEP_SEPARATE</span>
+      <span class="v vi">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- 5 conflict -->
+  <div class="card" style="left:914px;">
+    <div class="dot" style="border-color:#FBBF24; box-shadow:0 0 14px rgba(251,191,36,.7);"></div>
+    <div class="recipe">kg_conflict</div>
+    <div class="verb">CONFLICT</div>
+    <div class="q">New claim vs existing fact — which wins? Same scope? Which source is stronger?</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">SUPERSEDE</span>
+      <span class="v ok">KEEP_EXISTING</span>
+      <span class="v wa">KEEP_BOTH</span>
+      <span class="v vi">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- 6 maintain -->
+  <div class="card" style="left:1122px;">
+    <div class="dot" style="border-color:#FB7185; box-shadow:0 0 14px rgba(251,113,133,.7);"></div>
+    <div class="recipe">kg_maintain</div>
+    <div class="verb">MAINTAIN</div>
+    <div class="q">Keep, deprecate or prune this node or edge? Still true, referenced, supported, valuable.</div>
+    <div class="sl">VERDICTS</div>
+    <div class="chips">
+      <span class="v ok">KEEP</span>
+      <span class="v wa">DEPRECATE</span>
+      <span class="v no">PRUNE</span>
+      <span class="v vi">REVIEW</span>
+    </div>
+  </div>
+
+  <!-- feedback loop from maintain back to ingest -->
+  <svg class="loop" width="1236" height="124" viewBox="0 0 1236 124">
+    <defs>
+      <linearGradient id="lg" x1="1" y1="0" x2="0" y2="0">
+        <stop offset="0" stop-color="#FB7185" stop-opacity=".75"/>
+        <stop offset=".55" stop-color="#A78BFA" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#34D399" stop-opacity=".75"/>
+      </linearGradient>
+    </defs>
+    <path d="M 1138 0 L 1138 40 Q 1138 56 1122 56 L 322 56 Q 306 56 306 40 L 306 8"
+          fill="none" stroke="url(#lg)" stroke-width="2" stroke-dasharray="7 6"/>
+    <path d="M 299 14 L 306 4 L 313 14" fill="none" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <div class="loop"><div class="lbl">scheduled sweep · kg_maintain re-checks what is already there</div></div>
+
+  <div class="note">Every call goes through the same gate — redacted, cached, budgeted, journaled. <code>hermes verdict graph &lt;task&gt; state.json --short</code></div>
+
+  <footer>
+    <span><b>github.com/andrexibiza/hermes-verdict</b></span>
+    <span>one plugin · 251 tests · MIT</span>
+  </footer>
+</div>
+</body>
+</html>

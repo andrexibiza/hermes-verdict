@@ -1,0 +1,123 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Space Grotesk'; src: url('fonts/SpaceGrotesk.ttf') format('truetype'); font-weight: 300 700; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; background: #05070f; font-family: 'Inter', sans-serif; color: #E8ECF8; }
+  .stage { position: relative; width: 1280px; height: 640px; overflow: hidden; text-align: center;
+    background:
+      radial-gradient(760px 460px at 18% 4%, rgba(52,211,153,.20), transparent 62%),
+      radial-gradient(760px 460px at 88% 2%, rgba(34,211,238,.16), transparent 62%),
+      radial-gradient(820px 520px at 50% 118%, rgba(124,58,237,.28), transparent 64%),
+      linear-gradient(150deg, #04060e 0%, #070b1a 50%, #0a0e24 100%);
+  }
+  .grid { position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 36%, black 8%, transparent 76%);
+    mask-image: radial-gradient(ellipse at 50% 36%, black 8%, transparent 76%);
+  }
+  .noise { position: absolute; inset: 0; opacity: .28; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.55'/></svg>");
+  }
+  .vignette { position: absolute; inset: 0; box-shadow: inset 0 0 170px 30px rgba(0,0,0,.55); pointer-events: none; }
+
+  .pill { position: absolute; left: 0; right: 0; top: 44px; display: flex; justify-content: center; }
+  .pill span { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px;
+    background: rgba(52,211,153,.10); border: 1px solid rgba(52,211,153,.30);
+    font-family: 'JetBrains Mono'; font-size: 12px; letter-spacing: 2px; color: #6EE7B7; }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: #34D399; box-shadow: 0 0 10px #34D399; }
+
+  .brand { position: absolute; left: 0; right: 0; top: 96px; display: flex; align-items: center; justify-content: center; gap: 30px; }
+  .mark { width: 156px; height: 156px; filter: drop-shadow(0 22px 50px rgba(0,0,0,.6)); }
+  .word { font-family: 'Space Grotesk'; font-weight: 700; font-size: 152px; line-height: .9; letter-spacing: -6px;
+    background: linear-gradient(180deg, #ffffff 28%, #c3ceff 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 12px 40px rgba(99,102,241,.35)); }
+  .tag { position: absolute; left: 0; right: 0; top: 276px; font-size: 38px; font-weight: 600; letter-spacing: -.4px; color: #A5B4FC; }
+  .sub { position: absolute; left: 0; right: 0; top: 332px; font-family: 'JetBrains Mono'; font-size: 17px; color: #7E8CA8; }
+  .sub b { color: #34D399; font-weight: 500; }
+
+  .cards { position: absolute; left: 70px; right: 70px; top: 400px; display: flex; gap: 18px; }
+  .card { flex: 1; height: 150px; border-radius: 22px; padding: 18px 22px; text-align: left;
+    background: linear-gradient(160deg, rgba(18,26,52,.92), rgba(7,11,26,.95));
+    border: 1px solid rgba(255,255,255,.12); box-shadow: 0 26px 60px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.09); }
+  .card .l { font-family: 'JetBrains Mono'; font-size: 10.5px; letter-spacing: 1.8px; color: #6B7A96; }
+  .card .v { margin-top: 8px; font-family: 'Space Grotesk'; font-weight: 700; font-size: 40px; letter-spacing: -.6px; line-height: 1; }
+  .card .d { margin-top: 10px; font-size: 13px; color: #8B9AB8; line-height: 1.45; }
+  .ok { color: #34D399; text-shadow: 0 0 26px rgba(52,211,153,.4); }
+  .no { color: #F87171; text-shadow: 0 0 26px rgba(248,113,113,.4); }
+  .wa { color: #FBBF24; text-shadow: 0 0 26px rgba(251,191,36,.4); }
+
+  .foot { position: absolute; left: 0; right: 0; bottom: 30px; font-family: 'JetBrains Mono'; font-size: 13px; color: #6B7A96; }
+  .foot b { color: #A5B4FC; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="grid"></div>
+  <div class="noise"></div>
+  <div class="vignette"></div>
+
+  <div class="pill"><span><i></i>HERMES PLUGIN · 0.5.0</span></div>
+
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#0b1124"/><stop offset=".5" stop-color="#101a38"/><stop offset="1" stop-color="#251b55"/>
+        </linearGradient>
+        <linearGradient id="ring" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stop-color="#22D3EE"/><stop offset=".55" stop-color="#34D399"/><stop offset="1" stop-color="#A3E635"/>
+        </linearGradient>
+        <linearGradient id="check" x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stop-color="#67E8F9"/><stop offset=".5" stop-color="#34D399"/><stop offset="1" stop-color="#BEF264"/>
+        </linearGradient>
+        <radialGradient id="shine" cx=".26" cy=".12" r=".9">
+          <stop offset="0" stop-color="#ffffff" stop-opacity=".26"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+        </radialGradient>
+        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <rect x="13" y="13" width="230" height="230" rx="59" fill="url(#bg)"/>
+      <rect x="13" y="13" width="230" height="230" rx="59" fill="url(#shine)"/>
+      <rect x="14" y="14" width="228" height="228" rx="58" fill="none" stroke="#ffffff" stroke-opacity=".16" stroke-width="2"/>
+      <path d="M 62 184 A 86 86 0 1 1 194 184" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="13" stroke-linecap="round"/>
+      <path d="M 62 184 A 86 86 0 1 1 194 184" fill="none" stroke="url(#ring)" stroke-width="13" stroke-linecap="round" stroke-dasharray="450 200" filter="url(#glow)"/>
+      <circle cx="194" cy="184" r="7.5" fill="#A3E635" filter="url(#glow)" opacity=".8"/>
+      <circle cx="194" cy="184" r="4.5" fill="#EAFCC9"/>
+      <path d="M 86 136 L 114 164 L 164 100" fill="none" stroke="#0c1226" stroke-width="33" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 86 136 L 114 164 L 164 100" fill="none" stroke="url(#check)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+    </svg>
+    <div class="word">verdict</div>
+  </div>
+
+  <div class="tag">Typed decisions for Hermes</div>
+  <div class="sub"><b>noul</b> · <b>choice</b> · <b>score</b> — calibrated, not generated</div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="l">SMART APPROVALS · EFFORT · SKILL HINTS</div>
+      <div class="v ok">APPROVE</div>
+      <div class="d">The model rates facts, rules decide — fail closed to ESCALATE.</div>
+    </div>
+    <div class="card">
+      <div class="l">PRE-TOOL GATE · DESTRUCTIVE &amp; EXFIL</div>
+      <div class="v no">BLOCK</div>
+      <div class="d">Every risky tool call is reviewed before it runs — or shadowed first.</div>
+    </div>
+    <div class="card">
+      <div class="l">FILES · KNOWLEDGE GRAPH</div>
+      <div class="v wa">REVIEW</div>
+      <div class="d">File a document, quarantine a risk — or type, merge and prune a graph.</div>
+    </div>
+  </div>
+
+  <div class="foot"><b>github.com/andrexibiza/hermes-verdict</b> · MIT</div>
+</div>
+</body>
+</html>

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-239%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-251%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -31,8 +31,9 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
 | **Post-tool review** | A `transform_tool_result` hook asks the `tool_result` recipe whether a tool output looks like a failure and (in `hint` mode) appends one `[verdict]` line with retry advice. Off by default. |
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
+| **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
 | **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -239,6 +240,46 @@ hermes verdict file ~/Downloads/archive.zip
 The CLI helper reads stat data, a short text snippet for small text files, and the sibling
 folder names; it sends nothing else.
 
+### Knowledge graph
+
+Six recipes cover the life of a fact in a knowledge graph — what to type it as, whether it
+enters, whether two nodes are the same entity, whether a relation holds, which side of a
+conflict wins, and what to keep:
+
+<p align="center">
+  <img src="assets/knowledge-graph.png" alt="verdict knowledge-graph recipes: kg_type, kg_ingest, kg_assert, kg_merge, kg_conflict, kg_maintain and their verdicts" width="100%">
+</p>
+
+| Recipe | Question it answers | Verdicts |
+| --- | --- | --- |
+| `kg_type` | Which type in the ontology does this entity or relation get? | the type · `NEW_TYPE` · `REVIEW` |
+| `kg_ingest` | Should this extracted item enter the graph? | `ADD` · `SKIP` · `QUARANTINE` · `REVIEW` |
+| `kg_assert` | Should this relation be asserted? | `ASSERT` · `REJECT` · `CONFLICT` · `REVIEW` |
+| `kg_merge` | Are these two nodes the same entity? | `MERGE` · `KEEP_SEPARATE` · `REVIEW` |
+| `kg_conflict` | New claim vs existing fact — which wins? | `SUPERSEDE` · `KEEP_EXISTING` · `KEEP_BOTH` · `REVIEW` |
+| `kg_maintain` | Keep, deprecate or prune this node or edge? | `KEEP` · `DEPRECATE` · `PRUNE` · `REVIEW` |
+
+`kg_type` takes the ontology from the state (`types`, or a default entity/relation set), so the
+model only picks from what you define. The rest read the facts you pass — `item` / `scope` /
+`source` for ingest, `node_a` / `node_b` for merges, `claim` / `existing` for assertions and
+conflicts, `item` / `usage` for maintenance — and the policy lives in code, so thresholds change
+without touching a prompt.
+
+```bash
+hermes verdict graph merge pair.json
+hermes verdict graph ingest candidates.json --short   # a JSON array runs each item
+hermes verdict graph maintain node.json
+```
+
+```json
+{"node_a": {"name": "Axl Ibiza", "type": "Person", "handles": ["andrexibiza"]},
+ "node_b": {"name": "Axl Ibiza", "type": "Person", "handles": ["andrexibiza"]}}
+```
+
+`--short` prints just `verdict`, `rule` and `because`; without it you get the answers, trace,
+model, cost and decision id. Every call is cached and journaled like any other recipe, so a
+re-run of the same candidate costs nothing.
+
 ### Decide tool
 
 ```json
@@ -256,6 +297,7 @@ hermes verdict recipes                # built-in and user recipes
 hermes verdict try approval state.json  # run a recipe on a state file without an integration
 hermes verdict try approval state.json --answers answers.json   # simulate the policy, no model call
 hermes verdict file ~/Downloads/archive.zip   # classify + cleanup advice for one file
+hermes verdict graph merge pair.json   # a knowledge-graph decision (or a JSON array of states)
 hermes verdict log -n 5               # recent journal rows
 hermes verdict explain d-1a2b3c4d     # verdict, reason and the full rule trace
 hermes verdict outcome d-1a2b3c4d upheld   # or: overturned
@@ -349,12 +391,14 @@ Every call sends `state` — after Hermes's own redactor, applied inside the gat
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 198 tests, no network in tests
+.venv/bin/python -m pytest -q          # 251 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
 
 Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you run `hermes plugins validate` (it scans the tree).
+
+Graphics are rendered from the HTML sources in `assets/src/` (`CHROME=/path/to/chrome assets/src/render.sh`).
 
 ## Troubleshooting
 

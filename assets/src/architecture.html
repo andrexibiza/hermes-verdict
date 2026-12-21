@@ -1,0 +1,207 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'Space Grotesk'; src: url('fonts/SpaceGrotesk.ttf') format('truetype'); font-weight: 300 700; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1400px; height: 860px; overflow: hidden; background: #05070f; font-family: 'Inter', sans-serif; color: #E8ECF8; }
+  .stage { position: relative; width: 1400px; height: 860px; overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 8% 6%, rgba(52,211,153,.14), transparent 60%),
+      radial-gradient(900px 560px at 96% 4%, rgba(34,211,238,.12), transparent 60%),
+      radial-gradient(900px 560px at 60% 112%, rgba(124,58,237,.20), transparent 60%),
+      linear-gradient(150deg, #04060e 0%, #070b1a 50%, #0a0e24 100%);
+  }
+  .grid { position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 40%, black 10%, transparent 80%);
+    mask-image: radial-gradient(ellipse at 50% 40%, black 10%, transparent 80%);
+  }
+  .noise { position: absolute; inset: 0; opacity: .25; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.55'/></svg>");
+  }
+  .vignette { position: absolute; inset: 0; box-shadow: inset 0 0 180px 40px rgba(0,0,0,.5); pointer-events: none; }
+
+  header { position: absolute; left: 48px; top: 40px; right: 48px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+    background: rgba(52,211,153,.10); border: 1px solid rgba(52,211,153,.28);
+    font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 1.8px; color: #6EE7B7; }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: #34D399; box-shadow: 0 0 8px #34D399; }
+  h1 { margin-top: 14px; font-family: 'Space Grotesk'; font-weight: 700; font-size: 46px; letter-spacing: -1.6px; line-height: 1.05;
+    background: linear-gradient(180deg, #ffffff 30%, #b9c6ff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .sub { margin-top: 8px; font-size: 16px; color: #8FA0BE; letter-spacing: -.1px; }
+
+  .label { position: absolute; font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 2px; color: #6B7A96; }
+  .label b { color: #A5B4FC; font-weight: 500; }
+
+  .chip { position: absolute; height: 58px; border-radius: 16px; padding: 10px 14px;
+    background: linear-gradient(160deg, rgba(20,29,58,.92), rgba(8,12,28,.94));
+    border: 1px solid rgba(255,255,255,.11); box-shadow: 0 12px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .chip .nm { font-size: 13.5px; font-weight: 600; color: #E8ECF8; white-space: nowrap; }
+  .chip .sb { margin-top: 3px; font-family: 'JetBrains Mono'; font-size: 10px; color: #6F7F9C; white-space: nowrap; }
+  .chip .led { position: absolute; right: 12px; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: #34D399; box-shadow: 0 0 10px rgba(52,211,153,.9); }
+
+  .panel { position: absolute; left: 48px; top: 306px; width: 1304px; height: 336px; border-radius: 30px;
+    background: linear-gradient(165deg, rgba(17,25,50,.86), rgba(6,10,24,.92));
+    border: 1px solid rgba(255,255,255,.10); box-shadow: 0 40px 100px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.09);
+  }
+  .panel::before { content: ""; position: absolute; inset: 0; border-radius: 30px; padding: 1px;
+    background: linear-gradient(120deg, rgba(52,211,153,.55), rgba(34,211,238,.15) 30%, rgba(255,255,255,.05) 55%, rgba(167,139,250,.45));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; }
+  .phead { position: absolute; left: 28px; right: 28px; top: 22px; display: flex; justify-content: space-between; align-items: baseline; }
+  .phead .t { font-family: 'JetBrains Mono'; font-size: 11px; letter-spacing: 2px; color: #6EE7B7; }
+  .phead .h { font-family: 'Space Grotesk'; font-weight: 600; font-size: 20px; color: #DDE5F7; margin-left: 14px; }
+  .phead .r { font-family: 'JetBrains Mono'; font-size: 10.5px; color: #64748B; }
+
+  .step { position: absolute; top: 82px; width: 166px; height: 196px; border-radius: 20px; padding: 16px 14px;
+    background: linear-gradient(170deg, rgba(23,33,64,.95), rgba(9,14,32,.96));
+    border: 1px solid rgba(255,255,255,.10); box-shadow: 0 16px 36px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .step .num { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-family: 'JetBrains Mono'; font-weight: 600; font-size: 12px; color: #06121a;
+    background: linear-gradient(135deg, #67E8F9, #34D399); box-shadow: 0 0 18px rgba(52,211,153,.5); }
+  .step .tt { margin-top: 14px; font-family: 'Space Grotesk'; font-weight: 700; font-size: 19px; letter-spacing: .4px; color: #FFFFFF; }
+  .step .ds { margin-top: 8px; font-family: 'JetBrains Mono'; font-size: 10.5px; line-height: 1.65; color: #8B9AB8; }
+  .step .ds em { font-style: normal; color: #67E8F9; }
+  .step::after { content: "›"; position: absolute; right: -12px; top: 86px; width: 12px; text-align: center;
+    font-family: 'JetBrains Mono'; font-size: 18px; font-weight: 600; color: #22D3EE; text-shadow: 0 0 10px rgba(34,211,238,.8); }
+  .step:last-child::after { content: ""; }
+
+  .group { position: absolute; top: 660px; height: 146px; border-radius: 24px; padding: 16px 20px;
+    background: linear-gradient(165deg, rgba(16,24,48,.82), rgba(6,10,24,.9));
+    border: 1px solid rgba(255,255,255,.09); box-shadow: 0 24px 60px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.07); }
+  .group .gl { font-family: 'JetBrains Mono'; font-size: 10.5px; letter-spacing: 1.8px; color: #6B7A96; }
+  .group .gl b { color: #A5B4FC; font-weight: 500; }
+  .gchips { display: flex; gap: 10px; margin-top: 14px; }
+  .gchip { flex: 1; padding: 11px 12px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); }
+  .gchip .n { font-size: 13px; font-weight: 600; color: #E8ECF8; white-space: nowrap; }
+  .gchip .s { margin-top: 3px; font-family: 'JetBrains Mono'; font-size: 9.5px; color: #6F7F9C; white-space: nowrap; }
+  .gchip.on { background: rgba(52,211,153,.09); border-color: rgba(52,211,153,.28); }
+
+  footer { position: absolute; left: 48px; right: 48px; bottom: 26px; display: flex; justify-content: space-between;
+    font-family: 'JetBrains Mono'; font-size: 10.5px; color: #56637F; letter-spacing: .4px; }
+  footer b { color: #8B9AB8; font-weight: 500; }
+  svg.arrows { position: absolute; inset: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="grid"></div>
+  <div class="noise"></div>
+
+  <header>
+    <div class="pill"><i></i>ARCHITECTURE · 0.5.0</div>
+    <h1>One gate. Every small judgment.</h1>
+    <div class="sub">Approvals, effort, tool gates, skill hints, post-tool review, file handling, knowledge graphs — every decision takes the same seven steps.</div>
+  </header>
+
+  <div class="label" style="left:48px; top:168px;"><b>CALLERS</b> · HERMES</div>
+
+  <!-- callers -->
+  <div class="chip" style="left:48px; top:192px; width:176px;"><div class="nm">smart approvals</div><div class="sb">approval_provider</div><span class="led"></span></div>
+  <div class="chip" style="left:234px; top:192px; width:176px;"><div class="nm">effort middleware</div><div class="sb">llm_request</div><span class="led" style="background:#22D3EE; box-shadow:0 0 10px rgba(34,211,238,.9)"></span></div>
+  <div class="chip" style="left:420px; top:192px; width:176px;"><div class="nm">pre-tool gate</div><div class="sb">pre_tool_call</div><span class="led" style="background:#A78BFA; box-shadow:0 0 10px rgba(167,139,250,.9)"></span></div>
+  <div class="chip" style="left:606px; top:192px; width:176px;"><div class="nm">skill hint</div><div class="sb">pre_llm_call</div><span class="led" style="background:#A78BFA; box-shadow:0 0 10px rgba(167,139,250,.9)"></span></div>
+  <div class="chip" style="left:792px; top:192px; width:176px;"><div class="nm">post-tool review</div><div class="sb">transform_tool_result</div><span class="led" style="background:#FBBF24; box-shadow:0 0 10px rgba(251,191,36,.9)"></span></div>
+  <div class="chip" style="left:978px; top:192px; width:176px;"><div class="nm">decide tool</div><div class="sb">tools/registry</div><span class="led" style="background:#22D3EE; box-shadow:0 0 10px rgba(34,211,238,.9)"></span></div>
+  <div class="chip" style="left:1164px; top:192px; width:176px;"><div class="nm">CLI</div><div class="sb">hermes verdict</div><span class="led"></span></div>
+
+  <!-- gate panel -->
+  <div class="panel">
+    <div class="phead">
+      <div><span class="t">THE GATE</span><span class="h">one path, seven steps</span></div>
+      <div class="r">stdlib only · fail-open except approvals</div>
+    </div>
+
+    <div class="step" style="left:35px;">
+      <div class="num">1</div><div class="tt">REDACT</div>
+      <div class="ds">ctx.redact_text<br><em>force=True</em><br>secrets never<br>leave the host</div>
+    </div>
+    <div class="step" style="left:213px;">
+      <div class="num">2</div><div class="tt">CACHE</div>
+      <div class="ds">ttl <em>300 s</em><br>identical brief,<br>route + price<br>→ <em>$0.00</em></div>
+    </div>
+    <div class="step" style="left:391px;">
+      <div class="num">3</div><div class="tt">BUDGET</div>
+      <div class="ds">atomic hold<br>hour · day · month<br>· total · per-call<br>settle after</div>
+    </div>
+    <div class="step" style="left:569px;">
+      <div class="num">4</div><div class="tt">ROUTE</div>
+      <div class="ds">chain + breaker<br>failover per route<br>half-open trial<br>timeouts, retries</div>
+    </div>
+    <div class="step" style="left:747px;">
+      <div class="num">5</div><div class="tt">READ</div>
+      <div class="ds"><em>noul</em> · <em>choice</em><br><em>score</em> · rank<br>validated and<br>coerced to numbers</div>
+    </div>
+    <div class="step" style="left:925px;">
+      <div class="num">6</div><div class="tt">RULE</div>
+      <div class="ds">policy in code<br>or YAML<br>first match wins<br>guards override</div>
+    </div>
+    <div class="step" style="left:1103px;">
+      <div class="num">7</div><div class="tt">RECORD</div>
+      <div class="ds">journal + cache<br>trace of every rule<br>outcome marks<br>calibration</div>
+    </div>
+  </div>
+
+  <!-- bottom groups -->
+  <div class="group" style="left:48px; width:636px;">
+    <div class="gl"><b>PROVIDERS</b> · FAILOVER CHAIN</div>
+    <div class="gchips">
+      <div class="gchip on"><div class="n">OpenCode Go</div><div class="s">jev-1.16 · default</div></div>
+      <div class="gchip"><div class="n">TypeSafe</div><div class="s">jev-latest</div></div>
+      <div class="gchip"><div class="n">Ollama</div><div class="s">local host</div></div>
+      <div class="gchip"><div class="n">custom</div><div class="s">https only</div></div>
+    </div>
+  </div>
+  <div class="group" style="left:716px; width:636px;">
+    <div class="gl"><b>OUTPUT</b> · EVERY CALL</div>
+    <div class="gchips">
+      <div class="gchip on"><div class="n">verdict</div><div class="s">typed + reason</div></div>
+      <div class="gchip"><div class="n">trace</div><div class="s">every rule tested</div></div>
+      <div class="gchip"><div class="n">journal</div><div class="s">sqlite, atomic</div></div>
+      <div class="gchip"><div class="n">cache</div><div class="s">keyed by brief</div></div>
+    </div>
+  </div>
+
+  <footer>
+    <span><b>github.com/andrexibiza/hermes-verdict</b></span>
+    <span>one plugin · 251 tests · MIT</span>
+  </footer>
+
+  <svg class="arrows" width="1400" height="860" viewBox="0 0 1400 860">
+    <defs>
+      <linearGradient id="ag" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#34D399" stop-opacity="0"/><stop offset="1" stop-color="#34D399" stop-opacity=".85"/>
+      </linearGradient>
+      <linearGradient id="ag2" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#22D3EE" stop-opacity=".1"/><stop offset="1" stop-color="#22D3EE" stop-opacity=".8"/>
+      </linearGradient>
+      <linearGradient id="ag3" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#A78BFA" stop-opacity=".1"/><stop offset="1" stop-color="#A78BFA" stop-opacity=".8"/>
+      </linearGradient>
+    </defs>
+    <!-- callers bus into the gate -->
+    <path d="M 136 252 C 136 282, 700 268, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <path d="M 322 252 C 322 280, 700 270, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <path d="M 508 252 C 508 278, 700 272, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <path d="M 694 252 L 700 306" fill="none" stroke="url(#ag)" stroke-width="2.5"/>
+    <path d="M 880 252 C 880 278, 700 272, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <path d="M 1066 252 C 1066 280, 700 270, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <path d="M 1252 252 C 1252 282, 700 268, 700 306" fill="none" stroke="url(#ag)" stroke-width="2"/>
+    <circle cx="700" cy="306" r="5" fill="#34D399"/>
+    <!-- route -> providers -->
+    <path d="M 700 604 L 700 640 L 366 640 L 366 660" fill="none" stroke="url(#ag2)" stroke-width="2"/>
+    <path d="M 360 654 L 366 662 L 372 654" fill="none" stroke="#22D3EE" stroke-width="2" stroke-linecap="round"/>
+    <!-- record -> output -->
+    <path d="M 1234 604 L 1234 640 L 1034 640 L 1034 660" fill="none" stroke="url(#ag3)" stroke-width="2"/>
+    <path d="M 1028 654 L 1034 662 L 1040 654" fill="none" stroke="#A78BFA" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+</div>
+</body>
+</html>

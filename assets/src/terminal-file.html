@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1160px; height: 568px; overflow: hidden; font-family: 'JetBrains Mono'; }
+  .stage { position: relative; width: 1160px; height: 568px; padding: 24px;
+    background:
+      radial-gradient(700px 360px at 10% 0%, rgba(34,211,238,.14), transparent 60%),
+      radial-gradient(700px 360px at 94% 100%, rgba(52,211,153,.16), transparent 60%),
+      linear-gradient(140deg, #05070f, #080c1c 55%, #0b0f26);
+  }
+  .win { position: relative; height: 520px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(170deg, #0c1226, #070b18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .bar { height: 46px; display: flex; align-items: center; padding: 0 18px; position: relative;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .dots { display: flex; gap: 8px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #FF5F57; }
+  .dots i:nth-child(2) { background: #FEBC2E; }
+  .dots i:nth-child(3) { background: #28C840; }
+  .title { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6B7A96; letter-spacing: .2px; }
+  .body { padding: 18px 26px; font-size: 14.5px; line-height: 1.68; color: #C7D2E5; }
+  .ln { white-space: pre; }
+  .p { color: #34D399; }
+  .cmd { color: #FFFFFF; }
+  .dim { color: #6B7A96; }
+  .j { color: #56637F; }
+  .k { color: #67E8F9; }
+  .s { color: #C7D2E5; }
+  .num { color: #FBBF24; }
+  .g { color: #34D399; }
+  .a { color: #FBBF24; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="title">hermes — verdict file ~/Downloads/notes.txt --short</div></div>
+    <div class="body">
+      <div class="ln"><span class="p">$</span> <span class="cmd">hermes verdict file ~/Downloads/notes.txt --short</span></div>
+      <div class="ln"><span class="j">{</span></div>
+      <div class="ln">  <span class="k">"file"</span><span class="j">:</span> <span class="j">{</span></div>
+      <div class="ln">    <span class="k">"name"</span><span class="j">:</span> <span class="s">"notes.txt"</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"size_bytes"</span><span class="j">:</span> <span class="num">85</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"age_days"</span><span class="j">:</span> <span class="num">705</span></div>
+      <div class="ln">  <span class="j">},</span></div>
+      <div class="ln">  <span class="k">"classification"</span><span class="j">: {</span></div>
+      <div class="ln">    <span class="k">"verdict"</span><span class="j">:</span> <span class="g">"Documents"</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"rule"</span><span class="j">:</span> <span class="s">"filed"</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"because"</span><span class="j">:</span> <span class="s">"best fit: Documents at 0.57"</span></div>
+      <div class="ln">  <span class="j">},</span></div>
+      <div class="ln">  <span class="k">"cleanup"</span><span class="j">: {</span></div>
+      <div class="ln">    <span class="k">"verdict"</span><span class="j">:</span> <span class="a">"REVIEW"</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"rule"</span><span class="j">:</span> <span class="s">"sensitive"</span><span class="j">,</span></div>
+      <div class="ln">    <span class="k">"because"</span><span class="j">:</span> <span class="s">"may contain sensitive material; delete deliberately (sensitive 0.79 &gt;= 0.7)"</span></div>
+      <div class="ln">  <span class="j">}</span></div>
+      <div class="ln"><span class="j">}</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

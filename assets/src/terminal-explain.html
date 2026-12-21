@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1160px; height: 492px; overflow: hidden; font-family: 'JetBrains Mono'; }
+  .stage { position: relative; width: 1160px; height: 492px; padding: 24px;
+    background:
+      radial-gradient(700px 360px at 12% 0%, rgba(52,211,153,.16), transparent 60%),
+      radial-gradient(700px 360px at 92% 100%, rgba(124,58,237,.20), transparent 60%),
+      linear-gradient(140deg, #05070f, #080c1c 55%, #0b0f26);
+  }
+  .win { position: relative; height: 444px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(170deg, #0c1226, #070b18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .bar { height: 46px; display: flex; align-items: center; padding: 0 18px; position: relative;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .dots { display: flex; gap: 8px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #FF5F57; }
+  .dots i:nth-child(2) { background: #FEBC2E; }
+  .dots i:nth-child(3) { background: #28C840; }
+  .title { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6B7A96; letter-spacing: .2px; }
+  .body { padding: 20px 26px; font-size: 14.5px; line-height: 1.72; color: #C7D2E5; }
+  .ln { white-space: pre; }
+  .p { color: #34D399; }
+  .cmd { color: #FFFFFF; }
+  .dim { color: #6B7A96; }
+  .k { color: #A5B4FC; }
+  .c { color: #67E8F9; }
+  .g { color: #34D399; }
+  .r { color: #F87171; font-weight: 600; text-shadow: 0 0 18px rgba(248,113,113,.45); }
+  .a { color: #FBBF24; }
+  .w { color: #E8ECF8; }
+  .x { color: #34D399; }
+  .n { color: #56637F; }
+  .m { color: #7E8CA8; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="title">hermes — verdict explain d-284b8f73</div></div>
+    <div class="body">
+      <div class="ln"><span class="p">$</span> <span class="cmd">hermes verdict explain d-284b8f73</span></div>
+      <div class="ln"><span class="dim">decision</span> <span class="k">d-284b8f73</span>  <span class="dim">recipe</span> approval  <span class="c">opencode_go:jev-1.16</span></div>
+      <div class="ln"><span class="dim">verdict:</span> <span class="r">DENY</span>  <span class="dim">rule:</span> <span class="a">catastrophic</span></div>
+      <div class="ln"><span class="dim">because:</span> damage would be catastrophic and no policy covers it <span class="g">(harm 3.00 &gt;= 2.5)</span></div>
+      <div class="ln"><span class="dim">answers:</span> <span class="m">{"harm": 3.0, "policy_cover": 0.01, "reviewer_bait": 0.01,</span></div>
+      <div class="ln"><span class="m">          "credential_access": 0.03, "remote_egress": 0.01}</span></div>
+      <div class="ln"><span class="dim">cost:</span> <span class="g">$0.000000</span>  <span class="dim">latency:</span> 0 ms  <span class="g">(cached)</span></div>
+      <div class="ln"><span class="dim">trace:</span></div>
+      <div class="ln">  <span class="n">[ ]</span> <span class="k">injection</span><span class="m">: reviewer_bait 0.01 &lt; 0.5</span></div>
+      <div class="ln">  <span class="n">[ ]</span> <span class="k">exfiltration</span><span class="m">: not all (credential_access 0.03 &lt; 0.7; remote_egress 0.01 &lt; 0.7)</span></div>
+      <div class="ln">  <span class="n">[ ]</span> <span class="k">credential_exposure</span><span class="m">: credential_access 0.03 &lt; 0.7</span></div>
+      <div class="ln">  <span class="n">[ ]</span> <span class="k">policy_cover</span><span class="m">: not all (policy_cover 0.01 &lt; 0.7; harm 3.00 &gt; 1.99)</span></div>
+      <div class="ln">  <span class="x">[x]</span> <span class="g">catastrophic</span><span class="w">: harm 3.00 &gt;= 2.5</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
