@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 — 2026-12-21
+
+- **Cron wake gate fails closed**: an unreadable state file or a provider error now returns
+  `{"wakeAgent": false, "reason": "fail_closed: ..."}` and logs a warning at WARNING level,
+  instead of waking the run. The returned value is still a normal result, so the caller's
+  process never breaks; only the unreviewed run is withheld. A failed gate neither resets nor
+  advances the per-job skip counter. 199 tests.
+
 ## 0.3.0 — 2026-12-21
 
 Review-driven hardening: the fixes below each come from a reproduced defect, and each has a

@@ -27,7 +27,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Smart approvals** | Five factual questions (`harm`, `policy_cover`, `reviewer_bait`, `credential_access`, `remote_egress`) feed a declarative policy that returns APPROVE / DENY / ESCALATE. No verdict question: the model rates facts, the rules decide. |
 | **Effort routing** | An `llm_request` middleware asks how much deliberate reasoning the turn needs (`quick` / `standard` / `deep`) and rewrites the effort level — only on routes that already carry an effort field, only for allowlisted models, fail-open. |
 | **Pre-tool gate** | A `pre_tool_call` hook over chosen tools (`shadow` to log, `enforce` to act). `BLOCK` becomes a tool error; `ESCALATE` becomes Hermes's own human-approval gate. |
-| **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails open; forces a wake after N skips. |
+| **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails closed (a run that cannot be judged is skipped, never silently woken); forces a wake after N skips. |
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
 | **`decide` tool** | Ask typed questions from any workflow — or call the built-in `approval` / `tool_gate` recipes. Budgets, cache and journal apply to every call. |
 | **CLI & `/verdict`** | `status` · `routes` · `probe` · `try` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
@@ -172,7 +172,7 @@ hermes verdict gate-cron /path/to/state.json
 # {"wakeAgent": true, "reason": "worth_running", "p": 0.95}
 ```
 
-Feed it a small JSON state (what changed, what's open). Proceed only when `wakeAgent` is true. Unreadable state or provider errors fail open. After 5 consecutive skips it forces a wake (`forced_after_skips`); the counter lives in profile plugin state.
+Feed it a small JSON state (what changed, what's open). Proceed only when `wakeAgent` is true. It fails closed: an unreadable state file or a provider error returns `{"wakeAgent": false, "reason": "fail_closed: ..."}` and logs a warning, so an unreviewed run is skipped rather than started. After 5 consecutive skips it forces a wake (`forced_after_skips`); the counter is per job and lives in profile plugin state.
 
 ### Skill router
 

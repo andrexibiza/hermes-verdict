@@ -35,7 +35,7 @@ class Ctx:
 def test_status_lists_chain_spend_and_cache(wired):
     wired([ok(QS_ANSWER)])
     text = commands.status_text(Ctx())
-    assert "verdict 0.3.0" in text
+    assert "verdict 0.3.1" in text
     assert "chain: opencode_go:jev-1.16" in text
     assert "cache: 0 entries" in text
     assert "journal: 0 decisions" in text
@@ -120,10 +120,10 @@ def test_gate_cron_reads_json(wired, tmp_path):
     assert out["wakeAgent"] is True and out["reason"] == "worth_running"
 
 
-def test_gate_cron_fails_open_on_bad_state(wired, tmp_path):
+def test_gate_cron_fails_closed_on_bad_state(wired, tmp_path):
     wired([])
     out = json.loads(commands.gate_cron_text(Ctx(), str(tmp_path / "missing.json")))
-    assert out["wakeAgent"] is True and out["reason"].startswith("fail_open")
+    assert out["wakeAgent"] is False and out["reason"].startswith("fail_closed")
 
 
 def test_cli_dispatch_prints(wired, capsys):
@@ -143,6 +143,6 @@ def argparse_parser():
 
 def test_slash_commands(wired):
     wired([ok(QS_ANSWER)])
-    assert "verdict 0.3.0" in commands.slash(Ctx(), "")
+    assert "verdict 0.3.1" in commands.slash(Ctx(), "")
     assert "is_request" in commands.slash(Ctx(), "probe is this urgent")
     assert "usage" in commands.slash(Ctx(), "wat")

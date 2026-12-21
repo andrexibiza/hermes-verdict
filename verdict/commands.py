@@ -241,7 +241,9 @@ def gate_cron_text(ctx, text: str = "-") -> str:
         raw = sys.stdin.read() if not text or text == "-" else Path(text).read_text(encoding="utf-8")
         state = json.loads(raw)
     except Exception as exc:
-        return json.dumps({"wakeAgent": True, "reason": f"fail_open: {type(exc).__name__}"})
+        # Fail closed like the gate itself: no state to judge means no run. The reply is
+        # still a normal result, so the caller's process never breaks.
+        return json.dumps({"wakeAgent": False, "reason": f"fail_closed: {type(exc).__name__}"})
     return json.dumps(cron_gate.gate(ctx, state, gate_factory=lambda: build_gate(ctx),
                                      state_store=getattr(ctx, "state", None)))
 

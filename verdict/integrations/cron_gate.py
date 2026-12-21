@@ -60,5 +60,8 @@ def gate(ctx, state, *, gate_factory=None, state_store=None, force_after: int = 
             store.set(key, skips)
         return {"wakeAgent": False, "reason": "nothing_new", "p": probability, "job": key}
     except Exception as exc:
-        logger.debug("verdict cron gate: fail-open (%s)", exc)
-        return {"wakeAgent": True, "reason": "fail_open", "job": key}
+        # Fail closed: an unreviewed run does not happen. A warning, not a debug line,
+        # because a silent skip and a healthy skip must be distinguishable in the logs.
+        logger.warning("verdict cron gate: failing closed, skipping this run (%s: %s)",
+                       type(exc).__name__, exc)
+        return {"wakeAgent": False, "reason": "fail_closed", "job": key}

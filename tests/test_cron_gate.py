@@ -62,9 +62,19 @@ def test_job_key_from_state_field_or_fingerprint():
     assert a == b and a != c and a.startswith("state-")
 
 
-def test_fail_open_on_errors():
+def test_fail_closed_on_errors():
     out = cron_gate.gate(FakeCtx(), {"changed": []}, gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
-    assert out["wakeAgent"] is True and out["reason"] == "fail_open"
+    # Closed: the run is skipped, but the caller still gets a normal result (no exception).
+    assert out["wakeAgent"] is False and out["reason"] == "fail_closed"
+
+
+def test_fail_closed_still_counts_a_skip():
+    store = FakeState({"skips:jobA": 2})
+    out = cron_gate.gate(None, {"job": "A"}, gate_factory=lambda: FakeGate(exc=RuntimeError("down")),
+                         state_store=store)
+    assert out["wakeAgent"] is False
+    # A failure is not a decision: it neither resets nor advances the counter.
+    assert store.get("skips:jobA") == 2
 
 
 def test_explicit_state_store_wins():
