@@ -1,0 +1,69 @@
+import pytest
+
+from verdict.settings import DEFAULTS, Settings
+
+
+def test_defaults():
+    s = Settings.from_mapping({})
+    assert s.provider == "opencode_go"
+    assert s.per_call_cap_usd == 0.05
+    assert s.daily_cap_usd == 0.5
+    assert s.total_cap_usd == 5.0
+    assert s.hourly_cap_usd == -1.0 and s.monthly_cap_usd == -1.0
+    assert s.cache_ttl_s == 300
+    assert s.retries == 1
+    assert s.effort_levels == ("low", "medium", "high")
+    assert s.pretool_gate == "off"
+    assert s.pretool_gate_tools == ("terminal", "write_file", "patch")
+    assert s.skill_router_roster == 12
+
+
+def test_mapping_coercions():
+    s = Settings.from_mapping({
+        "provider": " opencode_go:jev-1.14, typesafe ",
+        "model_name": "jev-1.16", "usd_per_mtok": "1.5",
+        "daily_cap_usd": "0.25", "hourly_cap_usd": 2, "retries": "2",
+        "cache_ttl_s": "0", "log_payloads": "true", "effort_enabled": "yes",
+        "effort_models": "deepseek, gemini",
+        "pretool_gate": "ENFORCE", "pretool_gate_tools": ["terminal"],
+        "skill_router_threshold": "0.8",
+    })
+    assert s.provider == "opencode_go:jev-1.14, typesafe"
+    assert s.usd_per_mtok == pytest.approx(1.5)
+    assert s.hourly_cap_usd == pytest.approx(2.0)
+    assert s.retries == 2 and s.cache_ttl_s == 0
+    assert s.log_payloads is True and s.effort_enabled is True
+    assert s.effort_models == ("deepseek", "gemini")
+    assert s.pretool_gate == "enforce" and s.pretool_gate_tools == ("terminal",)
+    assert s.skill_router_threshold == pytest.approx(0.8)
+
+
+def test_bad_values_fall_back_to_defaults():
+    s = Settings.from_mapping({"pretool_gate": "loud", "retries": "many", "daily_cap_usd": None,
+                               "effort_levels": []})
+    assert s.pretool_gate == "off"
+    assert s.retries == DEFAULTS["retries"]
+    assert s.daily_cap_usd == DEFAULTS["daily_cap_usd"]
+    assert s.effort_levels == DEFAULTS["effort_levels"]
+
+
+def test_model_alias_only_in_plain_mappings():
+    assert Settings.from_mapping({"model": "jev-1.14"}).model == "jev-1.14"
+    assert Settings.from_mapping({"model_name": "a", "model": "b"}).model == "a"
+
+
+def test_from_ctx_never_asks_for_the_reserved_model_key():
+    class Ctx:
+        def __init__(self):
+            self.keys = []
+
+        def get_config(self, key, default=None):
+            self.keys.append(key)
+            if key == "model":
+                raise AssertionError("reserved key read")
+            return {"provider": "typesafe", "cache_ttl_s": 0}.get(key, default)
+
+    ctx = Ctx()
+    s = Settings.from_ctx(ctx)
+    assert s.provider == "typesafe" and s.cache_ttl_s == 0
+    assert "model" not in ctx.keys and "model_name" in ctx.keys
