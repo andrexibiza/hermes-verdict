@@ -1,0 +1,346 @@
+"""Gate: the single path from a brief to a recorded decision.
+
+Order of operations: redact state, size-check, resolve the route chain, answer from the
+decision cache when allowed, otherwise walk the routes with a budget hold, circuit breaker
+and failover; then run the recipe's policy, record the decision in the journal and cache
+the raw answers.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Protocol
+
+from .breaker import Breaker
+from .cache import DecisionCache
+from .endpoints import resolve_chain
+from .errors import (ReadingError, RouteError, SpecError, TransportError, UnsupportedBrief)
+from .journal import Journal
+from .purse import Purse
+from .recipes import Recipe, get as get_recipe
+from .schema import Brief, Reading
+from .settings import Settings
+from .transport import Response
+
+
+class Transport(Protocol):
+    def post(self, url: str, payload: bytes, headers: Mapping[str, str]) -> Response: ...
+
+logger = logging.getLogger(__name__)
+USER_AGENT = "hermes-verdict"
+
+
+def redact_state(state: Any, redact: Callable[[str], str]) -> Any:
+    """Apply *redact* to every string in a state (str, dict, list) before it leaves the machine."""
+    if isinstance(state, str):
+        return redact(state)
+    if isinstance(state, dict):
+        return {key: redact_state(value, redact) for key, value in state.items()}
+    if isinstance(state, (list, tuple)):
+        return [redact_state(value, redact) for value in state]
+    return state
+
+
+@dataclass(frozen=True)
+class Decision:
+    recipe: str
+    reading: Reading | None
+    outcome: Any | None
+    route: str
+    model: str
+    usd: float
+    latency_ms: int
+    cached: bool
+    decision_id: str = ""
+    attempts: tuple = ()
+    dry_run: bool = False
+    est_usd: float = 0.0
+    est_tokens: int = 0
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+    def as_dict(self) -> dict:
+        if self.dry_run:
+            return {"dry_run": True, "provider": self.route, "model": self.model,
+                    "est_tokens": self.est_tokens, "est_usd": self.est_usd}
+        out: dict[str, Any] = {
+            "recipe": self.recipe, "provider": self.route, "model": self.model,
+            "usd": self.usd, "latency_ms": self.latency_ms, "cached": self.cached,
+            "id": self.decision_id,
+        }
+        if self.reading is not None:
+            out["answers"] = dict(self.reading.values)
+        if self.outcome is not None:
+            out["decision"] = self.outcome.as_dict()
+        if self.attempts:
+            out["attempts"] = [dict(attempt) for attempt in self.attempts]
+        return out
+
+
+class Gate:
+    def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
+                 cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
+                 get_secret: Callable[[str], str] | None = None,
+                 redact: Callable[[str], str] | None = None, version: str = "0.2.0",
+                 payload_path: str | os.PathLike | None = None,
+                 now: Callable[[], float] = time.time):
+        self.settings = settings
+        self.transport = transport
+        self.purse = purse
+        self.cache = cache
+        self.journal = journal
+        self.breaker = breaker
+        self._get_secret = get_secret or (lambda _name: "")
+        self._redact = redact
+        self.version = version
+        self.payload_path = payload_path
+        self._now = now
+
+    # -- public -----------------------------------------------------------
+    def ask(self, brief: Brief, *, tag: str = "", dry_run: bool = False,
+            use_cache: bool = True, model: str = "") -> Decision:
+        return self._execute(brief, recipe=None, context={}, tag=tag, dry_run=dry_run,
+                             use_cache=use_cache, model=model)
+
+    def run(self, recipe: Recipe | str, state: Any, *, tag: str = "", context: Mapping | None = None,
+            dry_run: bool = False, use_cache: bool = True, model: str = "") -> Decision:
+        if isinstance(recipe, str):
+            found = get_recipe(recipe)
+            if found is None:
+                raise SpecError(f"unknown recipe {recipe!r}")
+            recipe = found
+        prepared, auto = recipe.prepare(state) if recipe.prepare else (state, {})
+        merged = {**auto, **dict(context or {})}
+        brief = Brief.build(prepared, recipe.questions)
+        return self._execute(brief, recipe=recipe, context=merged, tag=tag or recipe.name,
+                             dry_run=dry_run, use_cache=use_cache, model=model)
+
+    # -- internals --------------------------------------------------------
+    def _caps(self) -> dict:
+        s = self.settings
+        return {"per_call": s.per_call_cap_usd, "hourly": s.hourly_cap_usd,
+                "daily": s.daily_cap_usd, "monthly": s.monthly_cap_usd, "total": s.total_cap_usd}
+
+    def _secret(self, name: str) -> str:
+        try:
+            return (self._get_secret(name) or "").strip()
+        except Exception:
+            return ""
+
+    def _redacted(self, brief: Brief) -> Brief:
+        if self._redact is None:
+            return brief
+        try:
+            state = redact_state(brief.state, self._redact)
+        except Exception:
+            return brief
+        if state == brief.state:
+            return brief
+        return Brief.build(state, brief.questions)
+
+    def _cache_key(self, brief: Brief, recipe: Recipe | None, context: Mapping, routes) -> str:
+        blob = json.dumps({
+            "v": self.version,
+            "recipe": recipe.name if recipe else "manual",
+            "policy": recipe.policy.name if (recipe and recipe.policy) else "",
+            "brief": brief.fingerprint(),
+            "context": {k: context[k] for k in sorted(context)},
+            "routes": [[route.name, route.model] for route in routes],
+        }, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def _wire_bytes(self, brief: Brief, model: str) -> bytes:
+        body = {"model": model, **brief.wire()}
+        return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+    def _check_limits(self, brief: Brief, route, body_bytes: int) -> None:
+        limits = route.limits
+        if limits is None:
+            return
+        if limits.max_questions is not None and len(brief.items) > limits.max_questions:
+            raise UnsupportedBrief(
+                f"{route.name}/{route.model} takes at most {limits.max_questions} questions per request")
+        if limits.max_body is not None and body_bytes > limits.max_body:
+            raise UnsupportedBrief(
+                f"{route.name}/{route.model} takes request bodies up to {limits.max_body} bytes")
+        for qid, question in brief.items:
+            if question.kind not in limits.kinds:
+                raise UnsupportedBrief(
+                    f"question {qid!r}: type {question.kind!r} is not supported by {route.name}/{route.model}")
+
+    def _record(self, *, recipe: str, tag: str, reading: Reading, outcome, route: str,
+                model: str, usd: float, latency_ms: int, cached: bool, state_chars: int,
+                attempts: tuple) -> str:
+        return self.journal.record({
+            "recipe": recipe, "tag": tag,
+            "verdict": outcome.verdict if outcome is not None else "",
+            "rule": outcome.rule if outcome is not None else "",
+            "because": outcome.because if outcome is not None else "",
+            "trace": [dict(step) for step in outcome.trace] if outcome is not None else [],
+            "answers": dict(reading.values),
+            "provider": route, "model": model, "usd": round(usd, 8),
+            "latency_ms": int(latency_ms), "cached": cached, "state_chars": state_chars,
+            "attempts": [dict(attempt) for attempt in attempts],
+        })
+
+    def _write_payload(self, row: dict) -> None:
+        if not self.payload_path:
+            return
+        try:
+            path = os.fspath(self.payload_path)
+            line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                handle.write(line)
+        except OSError as exc:
+            logger.debug("verdict: could not write payload log: %s", exc)
+
+    def _execute(self, brief: Brief, *, recipe: Recipe | None, context: Mapping, tag: str,
+                 dry_run: bool, use_cache: bool, model: str) -> Decision:
+        settings = self.settings
+        brief = self._redacted(brief)
+        try:
+            state_chars = len(json.dumps(brief.state, ensure_ascii=False))
+        except (TypeError, ValueError):
+            raise SpecError("state must be JSON-serializable") from None
+        if state_chars > settings.max_state_chars:
+            raise UnsupportedBrief(
+                f"state is {state_chars} characters; max_state_chars is {settings.max_state_chars}")
+        routes = resolve_chain(settings.provider, model=model or settings.model,
+                               base_url=settings.base_url, usd_per_mtok=settings.usd_per_mtok)
+        recipe_name = recipe.name if recipe is not None else "manual"
+
+        if dry_run:
+            route = routes[0]
+            body = self._wire_bytes(brief, route.model)
+            self._check_limits(brief, route, len(body))
+            tokens = max(1, len(body) // 4)
+            return Decision(recipe=recipe_name, reading=None, outcome=None, route=route.name,
+                            model=route.model, usd=0.0, latency_ms=0, cached=False, dry_run=True,
+                            est_tokens=tokens, est_usd=round(tokens * route.price_per_token, 8))
+
+        ttl = settings.cache_ttl_s
+        cache_key = self._cache_key(brief, recipe, context, routes)
+        if use_cache and ttl > 0:
+            hit = self.cache.get(cache_key, ttl, now=self._now())
+            if hit and isinstance(hit.get("answers"), Mapping):
+                try:
+                    reading = Reading.from_wire(brief, hit["answers"])
+                except ReadingError:
+                    reading = None
+                if reading is not None:
+                    outcome = recipe.conclude(reading, context) if recipe is not None else None
+                    route_name = str(hit.get("route") or routes[0].name)
+                    model_used = str(hit.get("model") or routes[0].model)
+                    decision_id = self._record(
+                        recipe=recipe_name, tag=tag, reading=reading, outcome=outcome,
+                        route=route_name, model=model_used, usd=0.0, latency_ms=0, cached=True,
+                        state_chars=state_chars, attempts=())
+                    return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
+                                    route=route_name, model=model_used, usd=0.0, latency_ms=0,
+                                    cached=True, decision_id=decision_id)
+
+        attempts: list[dict] = []
+        last_error: TransportError | None = None
+        for route in routes:
+            if self.breaker is not None and self.breaker.is_open(route.name):
+                attempts.append({"route": route.name, "outcome": "skipped", "reason": "breaker open"})
+                continue
+            body = self._wire_bytes(brief, route.model)
+            self._check_limits(brief, route, len(body))
+            tokens = max(1, len(body) // 4)
+            estimate = tokens * route.price_per_token
+            hold = self.purse.reserve(estimate, caps=self._caps(),
+                                      utc_offset_hours=settings.cap_utc_offset_hours,
+                                      now=self._now())
+            key = self._secret(route.key_env)
+            if not key and not route.key_optional:
+                self.purse.release(hold)
+                attempts.append({"route": route.name, "outcome": "missing_key", "reason": route.key_env})
+                last_error = TransportError(f"{route.name}: no {route.key_env} credential", retryable=False)
+                continue
+            headers = {"Content-Type": "application/json", "Accept": "application/json",
+                       "User-Agent": f"{USER_AGENT}/{self.version}"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            try:
+                response = self.transport.post(route.url, body, headers)
+            except TransportError as exc:
+                self.purse.release(hold)
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                attempts.append({"route": route.name, "outcome": "network_error", "detail": str(exc)})
+                last_error = exc
+                continue
+            if response.status != 200:
+                self.purse.release(hold)
+                if self.breaker is not None and (response.status >= 500 or response.status in (401, 403, 429)):
+                    self.breaker.fail(route.name)
+                snippet = response.body[:300].decode("utf-8", "replace")
+                if 300 <= response.status < 400:
+                    message = f"{route.name}: redirect HTTP {response.status} refused"
+                else:
+                    message = f"{route.name}: HTTP {response.status}: {snippet}"
+                last_error = TransportError(message, status=response.status, retryable=False)
+                attempts.append({"route": route.name, "outcome": "http_error", "status": response.status})
+                continue
+            if len(response.body) > 8 * 1024 * 1024:
+                self.purse.release(hold)
+                attempts.append({"route": route.name, "outcome": "oversized_response"})
+                last_error = TransportError(f"{route.name}: response larger than 8 MiB", retryable=False)
+                continue
+            try:
+                data = json.loads(response.body)
+            except ValueError:
+                data = None
+            if not isinstance(data, dict) or not isinstance(data.get("answers"), Mapping):
+                self.purse.release(hold)
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                attempts.append({"route": route.name, "outcome": "malformed_response"})
+                last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
+                continue
+            try:
+                reading = Reading.from_wire(brief, data["answers"])
+            except ReadingError as exc:
+                self.purse.release(hold)
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                attempts.append({"route": route.name, "outcome": "malformed_answers", "detail": str(exc)})
+                last_error = TransportError(f"{route.name}: {exc}", retryable=False)
+                continue
+
+            usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
+            tokens_in = int(usage.get("input_tokens") or tokens)
+            tokens_out = int(usage.get("output_tokens") or 0)
+            usd = tokens_in * route.price_per_token
+            model_used = str(data.get("model") or route.model)
+            latency = int(response.elapsed_ms)
+            self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
+                              usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
+                              latency_ms=latency, now=self._now())
+            if self.breaker is not None:
+                self.breaker.success(route.name)
+            outcome = recipe.conclude(reading, context) if recipe is not None else None
+            if use_cache and ttl > 0:
+                self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
+                                           "model": model_used}, now=self._now())
+            decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
+                                       outcome=outcome, route=route.name, model=model_used,
+                                       usd=usd, latency_ms=latency, cached=False,
+                                       state_chars=len(body), attempts=tuple(attempts))
+            self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
+                                 "questions": brief.wire()["questions"], "answers": reading.raw,
+                                 "provider": route.name, "model": model_used,
+                                 "usd": round(usd, 8)})
+            return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
+                            route=route.name, model=model_used, usd=round(usd, 8),
+                            latency_ms=latency, cached=False, decision_id=decision_id,
+                            attempts=tuple(attempts), tokens_in=tokens_in, tokens_out=tokens_out)
+
+        detail = str(last_error) if last_error is not None else "no route answered"
+        raise RouteError(f"all routes failed: {detail}", attempts=tuple(attempts))

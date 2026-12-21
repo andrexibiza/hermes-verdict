@@ -1,0 +1,266 @@
+"""Operator surfaces: status, routes, probe, try, log, explain, outcome, stats, cache, tests."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from .endpoints import CATALOG, resolve_chain
+from .runtime import VERSION, build_gate
+from .schema import Brief, Question
+from .settings import Settings
+
+ACTIONS = ("status", "routes", "providers", "probe", "try", "log", "explain", "outcome",
+           "stats", "cache", "approval-test", "gate-cron")
+
+
+def _dump(value) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+def status_text(ctx) -> str:
+    try:
+        settings = Settings.from_ctx(ctx)
+        gate = build_gate(ctx)
+        routes = resolve_chain(settings.provider, model=settings.model,
+                               base_url=settings.base_url, usd_per_mtok=settings.usd_per_mtok)
+        spend = gate.purse.spend(utc_offset_hours=settings.cap_utc_offset_hours)
+        cache = gate.cache.stats()
+        journal = gate.journal.stats()
+        lines = [
+            f"verdict {VERSION}",
+            "chain: " + " -> ".join(f"{route.name}:{route.model}" for route in routes),
+            f"price: ${routes[0].price_per_token * 1_000_000:.4f} per 1M input tokens (first route)",
+            f"spend: hour ${spend['hour_usd']:.6f}  today ${spend['today_usd']:.6f} / ${settings.daily_cap_usd:.2f}  "
+            f"month ${spend['month_usd']:.6f}  total ${spend['total_usd']:.6f} / ${settings.total_cap_usd:.2f}",
+            f"calls: {spend['calls']}  open holds: {spend['open_holds']}",
+            f"cache: {cache['entries']} entries (ttl {settings.cache_ttl_s:g}s)",
+            f"journal: {journal['decisions']} decisions, {journal['cached']} cached, "
+            f"${journal['usd_total']:.6f}",
+        ]
+        if gate.breaker is not None:
+            snapshot = gate.breaker.snapshot()
+            if snapshot:
+                lines.append("breaker: " + ", ".join(
+                    f"{name} {'open' if state['open'] else 'fails=' + str(state['fails'])}"
+                    for name, state in sorted(snapshot.items())))
+        tail = gate.journal.tail(1)
+        if tail:
+            row = tail[0]
+            lines.append(f"last: {row.get('recipe')} {row.get('verdict') or '-'} "
+                         f"({row.get('rule') or '-'}) id={row.get('id')}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"verdict: {exc}"
+
+
+def routes_text() -> str:
+    lines = []
+    for endpoint in CATALOG.values():
+        price = endpoint.prices.get("*")
+        lines.append(
+            f"{endpoint.name}: model {endpoint.default_model or '(required)'}  "
+            f"url {endpoint.url or '(required)'}  key {endpoint.key_env}"
+            f"{' (optional)' if endpoint.key_optional else ''}  "
+            f"price {'$' + format(price, 'g') + '/M' if price is not None else '(set usd_per_mtok)'}")
+    return "\n".join(lines)
+
+
+def probe_text(ctx, text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return "usage: hermes verdict probe <text>"
+    try:
+        gate = build_gate(ctx)
+        brief = Brief.build({"text": text[:4000]},
+                            {"is_request": Question.truth("Does `text` ask the reader to do something?")})
+        decision = gate.ask(brief, tag="probe")
+        return json.dumps(decision.as_dict(), ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def try_text(ctx, recipe_name: str, path: str = "-") -> str:
+    recipe_name = (recipe_name or "").strip()
+    if not recipe_name:
+        return "usage: hermes verdict try <recipe> <state.json|->"
+    try:
+        raw = sys.stdin.read() if not path or path == "-" else Path(path).read_text(encoding="utf-8")
+        state = json.loads(raw)
+    except Exception as exc:
+        return _dump({"error": f"could not read state: {exc}"})
+    try:
+        gate = build_gate(ctx)
+        decision = gate.run(recipe_name, state, tag=f"try:{recipe_name}")
+        return _dump(decision.as_dict())
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+
+
+def log_text(ctx, limit: int = 20) -> str:
+    try:
+        rows = build_gate(ctx).journal.tail(limit)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+    if not rows:
+        return "no decisions logged yet"
+    return "\n".join(json.dumps(row, ensure_ascii=False, default=str) for row in rows)
+
+
+def explain_text(ctx, decision_id: str = "") -> str:
+    try:
+        journal = build_gate(ctx).journal
+        row = journal.find(decision_id) if decision_id else (journal.tail(1) or [None])[0]
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+    if not row:
+        return "no decisions logged yet"
+    lines = [
+        f"decision {row.get('id')}  recipe {row.get('recipe')}  {row.get('provider')}:{row.get('model')}",
+        f"verdict: {row.get('verdict') or '-'}  rule: {row.get('rule') or '-'}",
+        f"because: {row.get('because') or '-'}",
+        f"answers: {json.dumps(row.get('answers') or {}, ensure_ascii=False)}",
+        f"cost: ${float(row.get('usd') or 0):.6f}  latency: {row.get('latency_ms')} ms"
+        f"{'  (cached)' if row.get('cached') else ''}",
+    ]
+    trace = row.get("trace") or []
+    if trace:
+        lines.append("trace:")
+        for step in trace:
+            mark = "x" if step.get("matched") else " "
+            guard = " guard" if step.get("guard") else ""
+            lines.append(f"  [{mark}]{guard} {step.get('rule')}: {step.get('detail')}")
+    return "\n".join(lines)
+
+
+def outcome_text(ctx, decision_id: str, outcome: str) -> str:
+    if not decision_id or not outcome:
+        return "usage: hermes verdict outcome <id> <upheld|overturned>"
+    try:
+        ok = build_gate(ctx).journal.mark(decision_id, outcome)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+    if not ok:
+        return json.dumps({"error": f"no decision {decision_id!r} (or invalid outcome)"})
+    return json.dumps({"id": decision_id, "outcome": outcome})
+
+
+def stats_text(ctx) -> str:
+    try:
+        gate = build_gate(ctx)
+        settings = Settings.from_ctx(ctx)
+        return _dump({"journal": gate.journal.stats(),
+                      "spend": gate.purse.spend(utc_offset_hours=settings.cap_utc_offset_hours),
+                      "cache": gate.cache.stats()})
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def cache_text(ctx, action: str = "stats") -> str:
+    try:
+        gate = build_gate(ctx)
+        action = (action or "stats").strip().lower()
+        if action == "clear":
+            return json.dumps({"cleared": gate.cache.clear()})
+        if action == "stats":
+            return json.dumps(gate.cache.stats())
+        return "usage: hermes verdict cache [stats|clear]"
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def approval_test_text(ctx, command: str, *, through_hermes: bool = False) -> str:
+    command = (command or "").strip()
+    if not command:
+        return "usage: hermes verdict approval-test <command>"
+    if through_hermes:
+        try:
+            from approval.smart import _smart_approve
+            return json.dumps({"verdict": _smart_approve(command, "verdict diagnostic")})
+        except Exception as exc:
+            return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+    try:
+        from .integrations import approval_prompt
+        settings = Settings.from_ctx(ctx)
+        gate = build_gate(ctx)
+        state, truncated = approval_prompt.build_state(
+            command, "verdict diagnostic", "", redact=lambda text: ctx.redact_text(text, force=True),
+            command_chars=settings.approval_command_chars)
+        decision = gate.run("approval", state, context={"truncated": truncated}, tag="approval-test")
+        outcome = decision.outcome
+        return _dump({"verdict": outcome.verdict if outcome else None,
+                      "rule": outcome.rule if outcome else None,
+                      "because": outcome.because if outcome else None,
+                      "answers": dict(decision.reading.values) if decision.reading else {},
+                      "cached": decision.cached})
+    except Exception as exc:
+        return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+
+
+def gate_cron_text(ctx, text: str = "-") -> str:
+    from .integrations import cron_gate
+    try:
+        raw = sys.stdin.read() if not text or text == "-" else Path(text).read_text(encoding="utf-8")
+        state = json.loads(raw)
+    except Exception as exc:
+        return json.dumps({"wakeAgent": True, "reason": f"fail_open: {type(exc).__name__}"})
+    return json.dumps(cron_gate.gate(ctx, state, gate_factory=lambda: build_gate(ctx),
+                                     state_store=getattr(ctx, "state", None)))
+
+
+def setup_cli(parser) -> None:
+    parser.add_argument("action", nargs="?", default="status", choices=list(ACTIONS))
+    parser.add_argument("text", nargs="*")
+    parser.add_argument("-n", "--limit", type=int, default=20)
+    parser.add_argument("--through-hermes", action="store_true",
+                        help="approval-test: route through Hermes's smart-approval path")
+
+
+def make_cli(ctx):
+    def run(args) -> int:
+        action = getattr(args, "action", "status")
+        text = " ".join(getattr(args, "text", []) or [])
+        if action == "status":
+            print(status_text(ctx))
+        elif action in ("routes", "providers"):
+            print(routes_text())
+        elif action == "probe":
+            print(probe_text(ctx, text))
+        elif action == "try":
+            parts = text.split()
+            print(try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-"))
+        elif action == "log":
+            print(log_text(ctx, getattr(args, "limit", 20)))
+        elif action == "explain":
+            print(explain_text(ctx, text.strip()))
+        elif action == "outcome":
+            parts = text.split()
+            print(outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else ""))
+        elif action == "stats":
+            print(stats_text(ctx))
+        elif action == "cache":
+            print(cache_text(ctx, text.strip() or "stats"))
+        elif action == "approval-test":
+            print(approval_test_text(ctx, text,
+                                     through_hermes=bool(getattr(args, "through_hermes", False))))
+        elif action == "gate-cron":
+            print(gate_cron_text(ctx, text))
+        return 0
+    return run
+
+
+def slash(ctx, raw: str) -> str:
+    parts = (raw or "").strip().split(None, 1)
+    action = parts[0].lower() if parts else "status"
+    rest = parts[1] if len(parts) > 1 else ""
+    if action in ("status", "s"):
+        return status_text(ctx)
+    if action == "log":
+        return log_text(ctx, 10)
+    if action == "probe":
+        return probe_text(ctx, rest)
+    if action == "stats":
+        return stats_text(ctx)
+    if action in ("explain", "why"):
+        return explain_text(ctx, rest.strip())
+    return "usage: /verdict [status|probe <text>|log|stats|explain <id>]"

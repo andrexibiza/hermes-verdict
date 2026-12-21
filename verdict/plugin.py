@@ -1,0 +1,54 @@
+"""register(ctx): wire the tool, commands, provider, middleware and hooks."""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+PLUGIN_ID = "verdict"
+_SKILL = Path(__file__).resolve().parent.parent / "skills" / "verdict" / "SKILL.md"
+
+
+def _register_provider(ctx) -> None:
+    try:
+        from providers import list_providers, register_provider
+        from .integrations.approval_provider import make_profile
+        list_providers()  # force provider discovery so the runtime registration mirrors into auth
+        register_provider(make_profile(ctx))
+        logger.info("verdict: approval provider registered")
+    except Exception as exc:
+        logger.warning("verdict: approval provider registration failed: %s", exc)
+
+
+def _register_tool(ctx) -> None:
+    from . import tool
+    from .runtime import build_gate
+    ctx.register_tool(name="decide", toolset="decide", schema=tool.SCHEMA,
+                      handler=tool.make_handler(ctx, gate_factory=lambda: build_gate(ctx)),
+                      check_fn=tool.make_check(ctx),
+                      description="Ask a decision model typed questions", emoji="⚖️")
+
+
+def _register_commands(ctx) -> None:
+    from . import commands
+    ctx.register_cli_command("verdict", "Decision models: status, probe, try, explain, stats",
+                             commands.setup_cli, commands.make_cli(ctx))
+    ctx.register_command("verdict", lambda raw="", **kw: commands.slash(ctx, raw),
+                         description="Decision-model status, probe, stats or explain",
+                         args_hint="[status|probe <text>|log|stats|explain <id>]")
+    if _SKILL.exists():
+        ctx.register_skill("verdict", _SKILL)
+
+
+def _register_integrations(ctx) -> None:
+    from .integrations import effort, skill_router, tool_gate
+    ctx.register_middleware("llm_request", effort.make_middleware(ctx))
+    ctx.register_hook("pre_tool_call", tool_gate.make_hook(ctx))
+    ctx.register_hook("pre_llm_call", skill_router.make_hook(ctx))
+
+
+def register(ctx) -> None:
+    _register_provider(ctx)
+    _register_tool(ctx)
+    _register_commands(ctx)
+    _register_integrations(ctx)

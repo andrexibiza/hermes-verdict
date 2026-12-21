@@ -1,0 +1,155 @@
+name: verdict
+version: 0.2.0
+manifest_version: 2
+api_version: 1
+description: >-
+  One decision-model layer for Hermes. Typed System One questions (noul, choice, score) answered
+  with calibrated probabilities by a route chain (OpenCode Go Jev/Gemini Decision, TypeSafe Jev,
+  local Ollama or any compatible HTTPS endpoint). Adds a `decide` tool, the `hermes verdict` CLI
+  and `/verdict` command, the smart-approval reviewer provider, per-turn reasoning-effort routing,
+  a pre-tool safety gate, a cron wake gate and an advisory skill router. Every call goes through
+  one gate: redaction, budget holds, a decision cache, provider failover with a circuit breaker,
+  a declarative policy engine and a decision journal.
+author: Axl Ibiza
+license: MIT
+homepage: https://github.com/andrexibiza/hermes-verdict
+requires_hermes: ">=0.23"
+tags: [decision-models, system-one, approvals, effort, routing, jev]
+provides_tools: [decide]
+provides_hooks: [pre_tool_call, pre_llm_call]
+provides_middleware: [llm_request]
+config_schema:
+  provider:
+    type: str
+    default: opencode_go
+    label: Provider chain
+    description: "A comma-separated chain tried in order, e.g. 'opencode_go:jev-1.16,typesafe:jev-latest'. Entries: opencode_go, typesafe, ollama, custom. A vendor key is only sent to its own host."
+  model_name:
+    type: str
+    default: ""
+    label: Model
+    description: "Default model for chain entries that do not name one. Blank = each provider's default. Named model_name because 'model' is a reserved plugin-settings root in Hermes."
+  base_url:
+    type: str
+    default: ""
+    label: Endpoint URL
+    description: "Only for ollama and custom (the complete System One URL). Fixed-host providers reject a base_url."
+  usd_per_mtok:
+    type: float
+    default: 0
+    label: Price override (USD per 1M input tokens)
+    description: "0 = built-in list price. Required for custom."
+  per_call_cap_usd:
+    type: float
+    default: 0.05
+    label: Per-call cap (USD)
+    description: "A call whose estimate exceeds this is refused. -1 = no cap."
+  hourly_cap_usd:
+    type: float
+    default: -1
+    label: Hourly cap (USD)
+    description: "Rolling 60-minute window. -1 = off."
+  daily_cap_usd:
+    type: float
+    default: 0.5
+    label: Daily cap (USD)
+    description: "Calendar day in the configured timezone. -1 = no cap, 0 = block all calls."
+  monthly_cap_usd:
+    type: float
+    default: -1
+    label: Monthly cap (USD)
+    description: "Calendar month in the configured timezone. -1 = off."
+  total_cap_usd:
+    type: float
+    default: 5.0
+    label: Total spend cap (USD)
+    description: "All-time cap. -1 = no cap, 0 = block all calls."
+  cap_utc_offset_hours:
+    type: int
+    default: 0
+    label: Day/month boundary (UTC offset hours)
+  timeout_s:
+    type: float
+    default: 3.0
+    label: Timeout per attempt (seconds)
+  retries:
+    type: int
+    default: 1
+    label: Transport retries per route
+    description: "Retries on 429/5xx and network errors with exponential backoff."
+  max_state_chars:
+    type: int
+    default: 200000
+    label: Max state size (characters)
+    description: "Maximum serialized JSON length of a request state; larger states are refused before sending."
+  cache_ttl_s:
+    type: float
+    default: 300
+    label: Decision cache TTL (seconds)
+    description: "Identical briefs within this window are answered from disk at no cost. 0 = off."
+  log_payloads:
+    type: bool
+    default: false
+    label: Log redacted payloads (opt-in)
+  breaker_failures:
+    type: int
+    default: 3
+    label: Circuit breaker failure threshold
+  breaker_cooldown_s:
+    type: float
+    default: 60
+    label: Circuit breaker cooldown (seconds)
+  opencode_go_api_key:
+    type: secret
+    env: OPENCODE_GO_API_KEY
+    label: OpenCode Go API key
+  typesafe_api_key:
+    type: secret
+    env: TYPESAFE_API_KEY
+    label: TypeSafe API key
+  custom_api_key:
+    type: secret
+    env: VERDICT_API_KEY
+    label: Custom endpoint API key
+  ollama_api_key:
+    type: secret
+    env: VERDICT_OLLAMA_API_KEY
+    label: Local Ollama key (only behind an auth proxy)
+  effort_enabled:
+    type: bool
+    default: false
+    label: Route reasoning effort per turn
+  effort_levels:
+    type: list
+    default: [low, medium, high]
+    label: Effort levels
+  effort_models:
+    type: list
+    default: []
+    label: Models allowed to receive effort choices
+    description: "Model-name prefixes. Empty = the effort router is off."
+  skill_router_enabled:
+    type: bool
+    default: false
+    label: Suggest a skill before each turn
+  skill_router_threshold:
+    type: float
+    default: 0.7
+    label: Skill suggestion threshold
+  skill_router_roster:
+    type: int
+    default: 12
+    label: Maximum skills shortlisted per turn
+  pretool_gate:
+    type: str
+    choices: ["off", shadow, enforce]
+    default: "off"
+    label: Pre-tool safety gate
+  pretool_gate_tools:
+    type: list
+    default: [terminal, write_file, patch]
+    label: Tools the gate reviews
+  approval_command_chars:
+    type: int
+    default: 64000
+    label: Max command characters sent to the approval reviewer

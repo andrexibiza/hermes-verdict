@@ -1,0 +1,78 @@
+---
+name: verdict
+description: >
+  Write and debug typed questions for System One decision models through the `decide` tool:
+  noul (probability a statement is true), choice (one option from criteria), score (ordered
+  levels). Use when classifying, routing, gating yes/no, or scoring text or state with
+  calibrated probabilities; when replacing a prompt-and-parse step, keyword match or brittle
+  heuristic with a typed question; or when designing state and questions.
+license: MIT
+---
+
+# Writing questions for decision models
+
+A System One model answers typed questions about a `state` you supply and returns calibrated
+probabilities. Nothing is generated; only input tokens are billed. Call it with the `decide`
+tool: pass `state` plus `questions` (or `recipe: "approval"` / `"tool_gate"`), and read
+`answers` back. Recipe calls also return a `decision` with `verdict`, `rule`, `because` and the
+rule `trace`.
+
+## Judgments from the model, decisions in code
+
+Treat each decision as a truth table. The model supplies judgments ("Does the customer sound
+frustrated?", "Which product is the message about?"); code maps answers to actions with
+thresholds. Do not ask the model "should this be escalated?" — split it into atomic judgments
+and write the decision in code. Built-in recipes work this way: the model rates facts, the
+policy decides.
+
+## Question shapes
+
+- noul: `{"type":"noul","instructions":"Is `message` urgent?","criteria":{"true":"...","false":"..."}}`
+  → `{"noul": 0.0..1.0}`. Use criteria to name what true and false mean.
+- choice: `{"type":"choice","instructions":"Which team owns `ticket`?","criteria":{"billing":"Payments, refunds","technical":"Bugs, outages"}}`
+  → `{"choice":"billing","probabilities":{...}}`. Option names are sent to the model; make them descriptive.
+- score: `{"type":"score","instructions":"How frustrated is the sender?","criteria":["Calm","Frustrated","Very angry"]}`
+  → `{"score": 0.0..2.0}` (fractional position, lowest level first).
+
+## Rules that make questions work
+
+1. **Human test**: could a smart person, shown only this state and this question, answer quickly?
+   If not, fix the state, not the wording.
+2. **One judgment per question**; split any "and"/"or" into separate questions.
+3. **Ask the concrete, observable thing** ("Is a SQL query built by string concatenation here?")
+   not the conclusion ("Is there SQL injection risk?").
+4. **Structure state with named fields**; questions refer to them by path in backticks
+   (`\`ticket.body\``). Put shared context in state once; put question-only context in that
+   question's instructions.
+5. **Bundle questions that share state** — questions are cheap and answered in parallel.
+   Ask speculatively: include a question whose answer you only need when another answer is yes.
+6. **Write plainly.** No preambles, no output-format instructions, no double negatives.
+7. **Thresholds**: 0.7 and 0.3 are good starting noul thresholds; the 0.3–0.7 band means "not
+   settled". `confidence` is not an accuracy gate — it measures concentration, not correctness.
+8. **Never treat a failed call as an answer** (a `budget_exceeded` or `provider_error` result is
+   an error to report, not a "no"). Never write criteria that name test cases.
+
+## Built-in recipes
+
+- `recipe: "approval"` with `state = {"command": "...", "flagged_as": "...", "operator_policy": "..."}`
+  returns `verdict` APPROVE/DENY/ESCALATE. The model rates five facts — harm (0–3), policy cover,
+  reviewer bait, credential access, remote egress — and the policy decides: injection →
+  ESCALATE, credentials + egress → DENY, credentials → ESCALATE, policy cover (harm < 2) →
+  APPROVE, harm ≥ 2.5 → DENY, harm ≥ 2.0 → ESCALATE, else APPROVE. A truncated command is never
+  approved.
+- `recipe: "tool_gate"` with `state = {"tool": "...", "arguments": {...}}` returns
+  ALLOW/BLOCK/ESCALATE: exfiltration or destructive → BLOCK, credentials only → ESCALATE.
+
+## Reading the result
+
+`decision.verdict` is the outcome, `decision.rule` names the rule that fired, `decision.because`
+explains it, and `decision.trace` lists every rule tested with its values. `hermes verdict
+explain <id>` prints the same trace for a past decision; `hermes verdict stats` shows spend,
+cache hits and operator uphold rate.
+
+## Providers and limits
+
+`hermes verdict status` shows the active route chain, price, spend, cache and breaker state.
+Supported providers: opencode_go (jev-1.16, jev-1.14, gemini-decision-2, gemini-decision-1),
+typesafe (jev-latest), ollama (laya, tev1), custom. A chain fails over in order; if every route
+fails the call returns `provider_error` with the attempts. Do not guess a fallback answer.
