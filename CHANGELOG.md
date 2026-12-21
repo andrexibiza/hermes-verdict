@@ -21,6 +21,8 @@ calibration, journal pruning).
   <path>` collects the facts and prints both decisions.
 - **Journal**: `stats` now breaks outcomes down by verdict (`outcome_by_verdict`).
 - `decide` accepts any registered recipe (built-in or user-defined).
+- **`hermes verdict file --short`**: compact verdict summary instead of the full JSON.
+- **Graphics**: new hero banner, app icon, architecture diagram, terminal screenshots and social preview.
 
 ## 0.3.1 — 2026-12-21
 

@@ -87,6 +87,24 @@ def test_file_command_reports_classification_and_cleanup(monkeypatch, tmp_path):
     assert "Documents" in state["folders"]
 
 
+def test_file_command_short_summary(monkeypatch, tmp_path):
+    folder = tmp_path / "downloads"
+    folder.mkdir()
+    (folder / "Documents").mkdir()
+    target = folder / "notes.txt"
+    target.write_text("hello", encoding="utf-8")
+    h = build_gate(tmp_path, [ok(classify_answers("Documents", folders=("Documents",))),
+                              ok({"valuable": {"noul": 0.2}, "recreatable": {"noul": 0.9},
+                                  "sensitive": {"noul": 0.0}, "duplicate": {"noul": 0.0}})],
+                   settings_obj=settings(recipes_file=""))
+    monkeypatch.setattr(commands, "build_gate", lambda ctx: h.gate)
+    out = json.loads(commands.file_text(Ctx(), str(target), short=True))
+    assert out["classification"] == {"verdict": "Documents", "rule": "filed",
+                                     "because": "best fit: Documents at 0.95"}
+    assert out["cleanup"]["verdict"] == "TRASH" and out["cleanup"]["rule"] == "junk"
+    assert "answers" not in out["classification"] and "path" not in out["file"]
+
+
 def test_file_command_errors(monkeypatch, tmp_path):
     monkeypatch.setattr(commands, "build_gate", lambda ctx: None)
     assert "usage" in commands.file_text(Ctx(), "")

@@ -169,7 +169,13 @@ def _file_facts(path: Path, snippet_chars: int = 1200) -> dict:
     return facts
 
 
-def file_text(ctx, text: str) -> str:
+def _brief_decision(payload: dict) -> dict:
+    decision = payload.get("decision") or {}
+    return {"verdict": decision.get("verdict"), "rule": decision.get("rule"),
+            "because": decision.get("because")}
+
+
+def file_text(ctx, text: str, short: bool = False) -> str:
     target = Path((text or "").strip()).expanduser()
     if not (text or "").strip():
         return "usage: hermes verdict file <path>"
@@ -184,10 +190,15 @@ def file_text(ctx, text: str) -> str:
         classification = gate.run("file_classify", {"file": facts, "folders": folders},
                                   tag="file_classify")
         cleanup = gate.run("file_cleanup", {"file": facts}, tag="file_cleanup")
-        return _dump({"file": {"path": str(target), "name": facts["name"],
-                               "size_bytes": facts["size_bytes"], "age_days": facts["age_days"]},
-                      "classification": classification.as_dict(),
-                      "cleanup": cleanup.as_dict()})
+        summary = {"file": {"path": str(target), "name": facts["name"],
+                            "size_bytes": facts["size_bytes"], "age_days": facts["age_days"]},
+                   "classification": classification.as_dict(),
+                   "cleanup": cleanup.as_dict()}
+        if short:
+            summary["file"].pop("path", None)
+            summary["classification"] = _brief_decision(summary["classification"])
+            summary["cleanup"] = _brief_decision(summary["cleanup"])
+        return _dump(summary)
     except Exception as exc:
         return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
@@ -340,6 +351,8 @@ def setup_cli(parser) -> None:
                         help="approval-test: route through Hermes's smart-approval path")
     parser.add_argument("--answers", default=None,
                         help="try: run the policy on this answers JSON (file or inline) instead of calling a model")
+    parser.add_argument("--short", action="store_true",
+                        help="file: print a compact verdict summary instead of the full JSON")
 
 
 def make_cli(ctx):
@@ -359,7 +372,7 @@ def make_cli(ctx):
         elif action == "recipes":
             print(recipes_text(ctx))
         elif action == "file":
-            print(file_text(ctx, text))
+            print(file_text(ctx, text, short=getattr(args, "short", False)))
         elif action == "log":
             print(log_text(ctx, getattr(args, "limit", 20)))
         elif action == "explain":
