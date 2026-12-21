@@ -12,7 +12,7 @@ from .purse import Purse
 from .settings import Settings
 from .transport import HttpTransport
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 
 
 def get_secret(name: str) -> str:

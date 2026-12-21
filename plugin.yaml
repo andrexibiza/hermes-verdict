@@ -1,5 +1,5 @@
 name: verdict
-version: 0.3.1
+version: 0.4.0
 manifest_version: 2
 api_version: 1
 description: >-
@@ -16,7 +16,7 @@ homepage: https://github.com/andrexibiza/hermes-verdict
 requires_hermes: ">=0.23"
 tags: [decision-models, system-one, approvals, effort, routing, jev]
 provides_tools: [decide]
-provides_hooks: [pre_tool_call, pre_llm_call]
+provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result]
 provides_middleware: [llm_request]
 config_schema:
   provider:
@@ -160,6 +160,25 @@ config_schema:
     default: 0
     label: Journal retention (rows)
     description: "0 = keep everything. `hermes verdict prune` keeps only the newest N rows and leaves a .1 backup."
+  posttool_review:
+    type: str
+    choices: ["off", shadow, hint]
+    default: "off"
+    label: Post-tool result review
+    description: "shadow = log flagged results; hint = append a [verdict] note to results that look like failures."
+  posttool_review_tools:
+    type: list
+    default: []
+    label: Tools whose results are reviewed (empty = all except decide)
+  posttool_review_chars:
+    type: int
+    default: 2000
+    label: Result characters sent to the reviewer
+  recipes_file:
+    type: str
+    default: ""
+    label: User recipes file
+    description: "YAML or JSON file with custom recipes (default: $HERMES_HOME/verdict/recipes.yaml). Reloaded on every call."
   approval_command_chars:
     type: int
     default: 64000

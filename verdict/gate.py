@@ -116,13 +116,13 @@ class Gate:
     def run(self, recipe: Recipe | str, state: Any, *, tag: str = "", context: Mapping | None = None,
             dry_run: bool = False, use_cache: bool = True, model: str = "") -> Decision:
         if isinstance(recipe, str):
-            found = get_recipe(recipe)
+            found = get_recipe(recipe, path=self.settings.recipes_file or None)
             if found is None:
                 raise SpecError(f"unknown recipe {recipe!r}")
             recipe = found
         prepared, auto = recipe.prepare(state) if recipe.prepare else (state, {})
         merged = {**auto, **dict(context or {})}
-        brief = Brief.build(prepared, recipe.questions)
+        brief = Brief.build(prepared, recipe.ask(prepared))
         return self._execute(brief, recipe=recipe, context=merged, tag=tag or recipe.name,
                              dry_run=dry_run, use_cache=use_cache, model=model)
 

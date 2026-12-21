@@ -2,7 +2,6 @@ from pathlib import Path
 
 import yaml
 
-from verdict.recipes import TOOL_RECIPES
 from verdict.settings import DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,10 +14,10 @@ def manifest():
 def test_manifest_identity_and_surfaces():
     m = manifest()
     assert m["name"] == "verdict"
-    assert m["version"] == "0.3.1"
+    assert m["version"] == "0.4.0"
     assert m["manifest_version"] == 2
     assert m["provides_tools"] == ["decide"]
-    assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call"}
+    assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call", "transform_tool_result"}
     assert m["provides_middleware"] == ["llm_request"]
     assert m["license"] == "MIT"
     assert m["homepage"] == "https://github.com/andrexibiza/hermes-verdict"
@@ -49,10 +48,10 @@ def test_secret_settings_are_declared_as_env_secrets():
         assert schema[key]["type"] == "secret" and schema[key]["env"]
 
 
-def test_tool_recipe_enum_matches_the_registry():
+def test_tool_recipe_is_an_open_string():
     from verdict import tool
-    enum = tool.SCHEMA["parameters"]["properties"]["recipe"]["enum"]
-    assert tuple(enum) == TOOL_RECIPES
+    prop = tool.SCHEMA["parameters"]["properties"]["recipe"]
+    assert prop["type"] == "string" and "enum" not in prop
 
 
 def test_skill_document_exists():

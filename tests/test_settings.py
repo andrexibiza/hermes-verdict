@@ -16,6 +16,8 @@ def test_defaults():
     assert s.pretool_gate == "off"
     assert s.pretool_gate_tools == ("terminal", "write_file", "patch")
     assert s.skill_router_roster == 12
+    assert s.posttool_review == "off" and s.posttool_review_tools == ()
+    assert s.posttool_review_chars == 2000 and s.recipes_file == ""
 
 
 def test_mapping_coercions():
@@ -26,7 +28,7 @@ def test_mapping_coercions():
         "cache_ttl_s": "0", "log_payloads": "true", "effort_enabled": "yes",
         "effort_models": "deepseek, gemini",
         "pretool_gate": "ENFORCE", "pretool_gate_tools": ["terminal"],
-        "skill_router_threshold": "0.8",
+        "skill_router_threshold": "0.8", "posttool_review": "hint", "recipes_file": "/tmp/r.yaml",
     })
     assert s.provider == "opencode_go:jev-1.14, typesafe"
     assert s.usd_per_mtok == pytest.approx(1.5)
@@ -36,6 +38,12 @@ def test_mapping_coercions():
     assert s.effort_models == ("deepseek", "gemini")
     assert s.pretool_gate == "enforce" and s.pretool_gate_tools == ("terminal",)
     assert s.skill_router_threshold == pytest.approx(0.8)
+    assert s.posttool_review == "hint" and s.recipes_file == "/tmp/r.yaml"
+
+
+def test_posttool_review_choices():
+    assert Settings.from_mapping({"posttool_review": "HINT"}).posttool_review == "hint"
+    assert Settings.from_mapping({"posttool_review": "loud"}).posttool_review == "off"
 
 
 def test_bad_values_fall_back_to_defaults():

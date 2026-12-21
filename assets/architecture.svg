@@ -41,28 +41,32 @@
   <text class="mono title" x="48" y="60">HERMES</text>
   <g class="sans">
     <g>
-      <rect class="chip" x="44" y="88" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="117">smart approvals</text>
+      <rect class="chip" x="44" y="88" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="115">smart approvals</text>
     </g>
     <g>
-      <rect class="chip" x="44" y="148" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="177">llm_request middleware</text>
+      <rect class="chip" x="44" y="138" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="165">llm_request middleware</text>
     </g>
     <g>
-      <rect class="chip" x="44" y="208" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="237">pre_tool_call hook</text>
+      <rect class="chip" x="44" y="188" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="215">pre_tool_call hook</text>
     </g>
     <g>
-      <rect class="chip" x="44" y="268" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="297">pre_llm_call hook</text>
+      <rect class="chip" x="44" y="238" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="265">pre_llm_call hook</text>
     </g>
     <g>
-      <rect class="chip" x="44" y="328" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="357">decide tool</text>
+      <rect class="chip" x="44" y="288" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="315">decide tool</text>
     </g>
     <g>
-      <rect class="chip" x="44" y="388" width="240" height="46" rx="12"/>
-      <text class="chiptext" x="62" y="417">hermes verdict CLI</text>
+      <rect class="chip" x="44" y="338" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="365">hermes verdict CLI</text>
+    </g>
+    <g>
+      <rect class="chip" x="44" y="388" width="240" height="42" rx="12"/>
+      <text class="chiptext" x="62" y="415">transform_tool_result</text>
     </g>
   </g>
   <text class="sans dim" x="48" y="500">hooks · tools · slash command</text>
@@ -87,12 +91,20 @@
       <text x="654" y="154" text-anchor="middle" font-size="13" fill="#A5F3FC">effort</text>
     </g>
     <g>
-      <rect x="444" y="174" width="86" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
-      <text x="487" y="196" text-anchor="middle" font-size="13" fill="#A5F3FC">skill_route</text>
+      <rect x="694" y="132" width="86" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
+      <text x="737" y="154" text-anchor="middle" font-size="13" fill="#A5F3FC">skill_route</text>
     </g>
     <g>
-      <rect x="538" y="174" width="84" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
-      <text x="580" y="196" text-anchor="middle" font-size="13" fill="#A5F3FC">cron_gate</text>
+      <rect x="444" y="174" width="84" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
+      <text x="486" y="196" text-anchor="middle" font-size="13" fill="#A5F3FC">cron_gate</text>
+    </g>
+    <g>
+      <rect x="536" y="174" width="60" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
+      <text x="566" y="196" text-anchor="middle" font-size="13" fill="#A5F3FC">file_*</text>
+    </g>
+    <g>
+      <rect x="604" y="174" width="90" height="34" rx="10" fill="#0B1220" stroke="#22D3EE" stroke-opacity="0.25"/>
+      <text x="649" y="196" text-anchor="middle" font-size="13" fill="#A5F3FC">tool_result</text>
     </g>
     <text class="muted" x="444" y="238">typed questions + thresholds in code</text>
     <text class="sans dim" x="444" y="262">rules are data: condition → verdict → reason</text>

@@ -41,10 +41,11 @@ def _register_commands(ctx) -> None:
 
 
 def _register_integrations(ctx) -> None:
-    from .integrations import effort, skill_router, tool_gate
+    from .integrations import effort, post_tool, skill_router, tool_gate
     ctx.register_middleware("llm_request", effort.make_middleware(ctx))
     ctx.register_hook("pre_tool_call", tool_gate.make_hook(ctx))
     ctx.register_hook("pre_llm_call", skill_router.make_hook(ctx))
+    ctx.register_hook("transform_tool_result", post_tool.make_hook(ctx))
 
 
 def register(ctx) -> None:

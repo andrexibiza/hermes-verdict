@@ -12,9 +12,9 @@ DEFAULTS = {
     "effort_enabled": False, "effort_levels": ("low", "medium", "high"), "effort_models": (),
     "skill_router_enabled": False, "skill_router_threshold": 0.7, "skill_router_roster": 12,
     "pretool_gate": "off", "pretool_gate_tools": ("terminal", "write_file", "patch"),
-    "pretool_gate_fail": "closed",
-    "journal_max_rows": 0,
-    "approval_command_chars": 64000,
+    "pretool_gate_fail": "closed", "journal_max_rows": 0,
+    "posttool_review": "off", "posttool_review_tools": (), "posttool_review_chars": 2000,
+    "recipes_file": "", "approval_command_chars": 64000,
 }
 
 
@@ -83,6 +83,10 @@ class Settings:
     pretool_gate_tools: tuple
     pretool_gate_fail: str
     journal_max_rows: int
+    posttool_review: str
+    posttool_review_tools: tuple
+    posttool_review_chars: int
+    recipes_file: str
     approval_command_chars: int
 
     @classmethod
@@ -93,6 +97,7 @@ class Settings:
     def from_mapping(cls, values) -> "Settings":
         mapping = values or {}
         gate = str(mapping.get("pretool_gate") or "off").strip().lower()
+        review = str(mapping.get("posttool_review") or "off").strip().lower()
         # "model" is a reserved plugin-settings root (ctx.get_config("model") raises), so the
         # setting is named model_name; accept "model" only in plain mappings (tests, callers).
         model_value = mapping.get("model_name")
@@ -128,5 +133,9 @@ class Settings:
                                if str(mapping.get("pretool_gate_fail") or "").strip().lower() in ("open", "closed")
                                else DEFAULTS["pretool_gate_fail"]),
             journal_max_rows=_int(mapping.get("journal_max_rows"), DEFAULTS["journal_max_rows"]),
+            posttool_review=review if review in ("off", "shadow", "hint") else "off",
+            posttool_review_tools=_tuple(mapping.get("posttool_review_tools"), ()),
+            posttool_review_chars=_int(mapping.get("posttool_review_chars"), DEFAULTS["posttool_review_chars"]),
+            recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
         )

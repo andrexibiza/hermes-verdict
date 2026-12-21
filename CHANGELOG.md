@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 — 2026-12-21
+
+Built on the 0.3.x hardening (fail-closed cron gate, transactional purse, half-open breaker,
+calibration, journal pruning).
+
+- **Custom recipes and policies**: recipes can be defined in a YAML/JSON file (`recipes_file`,
+  default `$HERMES_HOME/verdict/recipes.yaml`), reloaded on every call. Conditions are data
+  (`at_least`, `at_most`, `equals`, `is_set`, `all`, `any`, `not`), rules carry a verdict and
+  an explanation, guards override after a match. Built-in recipes never depend on the file.
+- **Simulator**: `hermes verdict try <recipe> state.json --answers answers.json` runs the policy
+  on supplied answers with no network call; `hermes verdict recipes` lists built-in and user
+  recipes.
+- **Post-tool result review**: `transform_tool_result` hook (`posttool_review: off|shadow|hint`,
+  `posttool_review_tools`, `posttool_review_chars`) asks the `tool_result` recipe whether a tool
+  output looks like a failure and appends one `[verdict]` line with retry/approach advice.
+- **File handling recipes**: `file_classify` (pick a folder from the folders you pass, or the
+  default set; guards for sensitive and risky files) and `file_cleanup` (REVIEW / TRASH / KEEP /
+  ARCHIVE from value, recreatability, sensitivity and duplicate answers). `hermes verdict file
+  <path>` collects the facts and prints both decisions.
+- **Journal**: `stats` now breaks outcomes down by verdict (`outcome_by_verdict`).
+- `decide` accepts any registered recipe (built-in or user-defined).
+
 ## 0.3.1 — 2026-12-21
 
 - **Cron wake gate fails closed**: an unreadable state file or a provider error now returns

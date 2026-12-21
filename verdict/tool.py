@@ -6,7 +6,6 @@ from typing import Any, Callable
 
 from .endpoints import resolve_chain
 from .errors import (BudgetError, ReadingError, RouteError, SpecError, UnsupportedBrief)
-from .recipes import TOOL_RECIPES
 from .runtime import build_gate
 from .schema import Brief
 from .settings import Settings
@@ -38,8 +37,10 @@ SCHEMA = {
                                "\"criteria\": {\"billing\": \"Payments, refunds\", \"technical\": \"Bugs, outages\"}}}",
                 "additionalProperties": {"type": "object"},
             },
-            "recipe": {"type": "string", "enum": list(TOOL_RECIPES),
-                       "description": "Optional named recipe with built-in questions and policy."},
+            "recipe": {"type": "string",
+                       "description": "Optional named recipe with built-in questions and policy "
+                                      "(e.g. approval, tool_gate, file_classify, file_cleanup, "
+                                      "tool_result, or one defined in the recipes file)."},
             "tag": {"type": "string", "description": "Optional label recorded in the journal."},
             "dry_run": {"type": "boolean", "description": "Only estimate tokens and cost; send nothing."},
             "fresh": {"type": "boolean", "description": "Skip the decision cache for this call."},
@@ -84,9 +85,6 @@ def make_handler(ctx, *, gate_factory: Callable | None = None):
             questions = args.get("questions")
             if recipe_name and questions:
                 return _error("pass either questions or recipe, not both", "invalid_request")
-            if recipe_name and recipe_name not in TOOL_RECIPES:
-                return _error(f"unknown recipe {recipe_name!r}; choose one of {TOOL_RECIPES}",
-                              "invalid_request")
             gate = gate_factory() if gate_factory is not None else build_gate(ctx)
             dry_run = bool(args.get("dry_run"))
             use_cache = not bool(args.get("fresh"))

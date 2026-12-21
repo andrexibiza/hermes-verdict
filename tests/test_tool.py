@@ -80,7 +80,6 @@ def test_bad_inputs_are_rejected():
     assert json.loads(handler(g)({"questions": QS}))["kind"] == "invalid_request"
     assert json.loads(handler(g)({"state": "x"}))["kind"] == "invalid_request"
     assert json.loads(handler(g)({"state": "x", "questions": QS, "recipe": "approval"}))["kind"] == "invalid_request"
-    assert json.loads(handler(g)({"state": "x", "recipe": "nope"}))["kind"] == "invalid_request"
     assert g.calls == []
 
 

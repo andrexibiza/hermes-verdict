@@ -3,15 +3,18 @@ from __future__ import annotations
 
 import json
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .endpoints import CATALOG, resolve_chain
+from .recipes import all_recipes, get as get_recipe, load_user_recipes
 from .runtime import VERSION, build_gate
-from .schema import Brief, Question
+from .schema import Brief, Question, Reading
 from .settings import Settings
 
-ACTIONS = ("status", "routes", "providers", "probe", "try", "log", "explain", "outcome",
-           "stats", "calibrate", "cache", "prune", "approval-test", "gate-cron")
+ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "log", "explain",
+           "outcome", "stats", "calibrate", "cache", "prune", "approval-test", "gate-cron")
 
 
 def _dump(value) -> str:
@@ -91,19 +94,100 @@ def probe_text(ctx, text: str) -> str:
         return json.dumps({"error": str(exc)})
 
 
-def try_text(ctx, recipe_name: str, path: str = "-") -> str:
+def recipes_text(ctx) -> str:
+    try:
+        settings = Settings.from_ctx(ctx)
+        user = load_user_recipes(settings.recipes_file or None)
+        lines = []
+        for name, recipe in sorted(all_recipes(settings.recipes_file or None).items()):
+            policy = recipe.policy
+            lines.append(f"{name} [{'user' if name in user else 'builtin'}] "
+                         f"rules={len(policy.rules) if policy else 0} "
+                         f"policy={policy.name if policy else '-'}")
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"verdict: {exc}"
+
+
+def _load_answers(answers) -> dict:
+    text = str(answers).strip()
+    if text.startswith("{"):
+        return json.loads(text)
+    return json.loads(Path(text).read_text(encoding="utf-8"))
+
+
+def try_text(ctx, recipe_name: str, path: str = "-", answers=None) -> str:
     recipe_name = (recipe_name or "").strip()
     if not recipe_name:
-        return "usage: hermes verdict try <recipe> <state.json|->"
+        return "usage: hermes verdict try <recipe> <state.json|-> [--answers answers.json]"
     try:
         raw = sys.stdin.read() if not path or path == "-" else Path(path).read_text(encoding="utf-8")
         state = json.loads(raw)
     except Exception as exc:
         return _dump({"error": f"could not read state: {exc}"})
+    if answers is not None:
+        try:
+            settings = Settings.from_ctx(ctx)
+            recipe = get_recipe(recipe_name, path=settings.recipes_file or None)
+            if recipe is None:
+                return _dump({"error": f"unknown recipe {recipe_name!r}"})
+            prepared, context = recipe.prepare(state) if recipe.prepare else (state, {})
+            brief = Brief.build(prepared, recipe.ask(prepared))
+            reading = Reading.from_wire(brief, _load_answers(answers))
+            outcome = recipe.conclude(reading, context)
+            return _dump({"recipe": recipe.name, "simulated": True,
+                          "answers": dict(reading.values),
+                          "decision": outcome.as_dict() if outcome is not None else None})
+        except Exception as exc:
+            return _dump({"error": f"{type(exc).__name__}: {exc}"})
     try:
         gate = build_gate(ctx)
         decision = gate.run(recipe_name, state, tag=f"try:{recipe_name}")
         return _dump(decision.as_dict())
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+
+
+def _file_facts(path: Path, snippet_chars: int = 1200) -> dict:
+    stat = path.stat()
+    facts = {"name": path.name, "folder": path.parent.name, "extension": path.suffix.lower(),
+             "size_bytes": stat.st_size,
+             "modified": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d"),
+             "age_days": int(max(0, (time.time() - stat.st_mtime) / 86400))}
+    snippet = ""
+    try:
+        if stat.st_size <= 200_000:
+            with open(path, "rb") as handle:
+                head = handle.read(4096)
+            if b"\x00" not in head:
+                with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                    snippet = handle.read(snippet_chars)
+    except OSError:
+        snippet = ""
+    if snippet:
+        facts["snippet"] = snippet
+    return facts
+
+
+def file_text(ctx, text: str) -> str:
+    target = Path((text or "").strip()).expanduser()
+    if not (text or "").strip():
+        return "usage: hermes verdict file <path>"
+    try:
+        if not target.exists():
+            return _dump({"error": f"no such file: {target}"})
+        if target.is_dir():
+            return _dump({"error": f"{target} is a directory; pass a single file"})
+        facts = _file_facts(target)
+        folders = sorted(entry.name for entry in target.parent.iterdir() if entry.is_dir())[:30]
+        gate = build_gate(ctx)
+        classification = gate.run("file_classify", {"file": facts, "folders": folders},
+                                  tag="file_classify")
+        cleanup = gate.run("file_cleanup", {"file": facts}, tag="file_cleanup")
+        return _dump({"file": {"path": str(target), "name": facts["name"],
+                               "size_bytes": facts["size_bytes"], "age_days": facts["age_days"]},
+                      "classification": classification.as_dict(),
+                      "cleanup": cleanup.as_dict()})
     except Exception as exc:
         return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
@@ -254,6 +338,8 @@ def setup_cli(parser) -> None:
     parser.add_argument("-n", "--limit", type=int, default=20)
     parser.add_argument("--through-hermes", action="store_true",
                         help="approval-test: route through Hermes's smart-approval path")
+    parser.add_argument("--answers", default=None,
+                        help="try: run the policy on this answers JSON (file or inline) instead of calling a model")
 
 
 def make_cli(ctx):
@@ -268,7 +354,12 @@ def make_cli(ctx):
             print(probe_text(ctx, text))
         elif action == "try":
             parts = text.split()
-            print(try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-"))
+            print(try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-",
+                           answers=getattr(args, "answers", None)))
+        elif action == "recipes":
+            print(recipes_text(ctx))
+        elif action == "file":
+            print(file_text(ctx, text))
         elif action == "log":
             print(log_text(ctx, getattr(args, "limit", 20)))
         elif action == "explain":

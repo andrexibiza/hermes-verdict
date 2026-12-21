@@ -86,9 +86,15 @@ class Question:
         if kind == "noul":
             if criteria is None:
                 return cls("noul", prompt)
-            if not isinstance(criteria, Mapping) or not set(criteria) <= {"true", "false"}:
+            if not isinstance(criteria, Mapping):
+                raise SpecError(f"question {qid!r}: noul criteria must be an object")
+            pairs = []
+            for key, value in criteria.items():
+                name = "true" if key is True else "false" if key is False else str(key)
+                pairs.append((name, str(value)))
+            if not {name for name, _ in pairs} <= {"true", "false"}:
                 raise SpecError(f"question {qid!r}: noul criteria keys must be 'true' and/or 'false'")
-            return cls("noul", prompt, tuple((str(k), str(v)) for k, v in criteria.items()))
+            return cls("noul", prompt, tuple(pairs))
         if kind == "choice":
             if not isinstance(criteria, Mapping) or len(criteria) < 2:
                 raise SpecError(f"question {qid!r}: choice needs at least two options in criteria")

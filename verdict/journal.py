@@ -186,6 +186,14 @@ class Journal:
         upheld = sum(1 for value in outcomes.values() if value == "upheld")
         overturned = sum(1 for value in outcomes.values() if value == "overturned")
         graded = upheld + overturned
+        by_verdict_outcome: dict[str, dict[str, int]] = {}
+        for row in rows:
+            decision_id = row.get("id")
+            verdict = row.get("verdict")
+            if not decision_id or not verdict or decision_id not in outcomes:
+                continue
+            bucket = by_verdict_outcome.setdefault(str(verdict), {"upheld": 0, "overturned": 0})
+            bucket[outcomes[decision_id]] += 1
         return {
             "decisions": len(rows),
             "cached": cached,
@@ -195,5 +203,6 @@ class Journal:
             "latency_p50_ms": _percentile(latencies, 0.50),
             "latency_p95_ms": _percentile(latencies, 0.95),
             "outcomes": {"upheld": upheld, "overturned": overturned},
+            "outcome_by_verdict": by_verdict_outcome,
             "uphold_rate": (upheld / graded) if graded else None,
         }

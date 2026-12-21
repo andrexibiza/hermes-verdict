@@ -62,6 +62,20 @@ policy decides.
   judge is not a yes). A truncated command is never approved.
 - `recipe: "tool_gate"` with `state = {"tool": "...", "arguments": {...}}` returns
   ALLOW/BLOCK/ESCALATE: exfiltration or destructive → BLOCK, credentials only → ESCALATE.
+- `recipe: "file_classify"` with `state = {"file": {...}, "folders": ["Documents", "Images"]}`
+  returns the folder to file it in, or QUARANTINE (unsafe to open), REVIEW (sensitive) or
+  UNSORTED. `recipe: "file_cleanup"` with `state = {"file": {...}}` returns REVIEW / TRASH /
+  KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file.
+- `recipe: "tool_result"` with `state = {"tool", "arguments", "result", ...}` returns `flag` or
+  `ok`; it powers the opt-in post-tool review.
+
+## Custom recipes
+
+Users can add their own recipes in `$HERMES_HOME/verdict/recipes.yaml` (or the path in
+`recipes_file`): questions in wire form, rules with `when` conditions (`at_least`, `at_most`,
+`equals`, `is_set`, `all`, `any`, `not`), a `default` verdict and optional `guards`. List them
+with `hermes verdict recipes`; simulate a policy with `hermes verdict try <recipe> state.json
+--answers answers.json`.
 
 ## Reading the result
 

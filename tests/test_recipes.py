@@ -16,7 +16,7 @@ def approval(harm=0.1, policy=0.0, bait=0.0, creds=0.0, egress=0.0):
 
 
 def test_registry_lists_the_recipes():
-    assert names() == ["approval", "cron_gate", "effort", "tool_gate"]
+    assert names() == ["approval", "cron_gate", "effort", "file_classify", "file_cleanup", "tool_gate", "tool_result"]
     assert get("approval") is APPROVAL and get("nope") is None
 
 
