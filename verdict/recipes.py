@@ -2,8 +2,9 @@
 
 The model supplies judgments (the reading). Every threshold and every branch lives here in
 code, as data: ordered rules, conditions and explanations. Built-in recipes cover approvals,
-tool gates, effort, skill routing, cron gates, file handling and post-tool review; users can
-add their own in a recipes file (see `load_user_recipes`).
+tool gates, effort, skill routing, cron gates, file handling, post-tool review and
+knowledge-graph building and maintenance; users can add their own in a recipes file (see
+`load_user_recipes`).
 """
 from __future__ import annotations
 
@@ -298,8 +299,246 @@ FILE_CLEANUP = Recipe(
     ),
 )
 
+_KG_ENTITY_TYPES = {
+    "Person": "A single human being",
+    "Organization": "A company, team, institution or group",
+    "Place": "A location, building, city or region",
+    "Event": "A meeting, incident, transaction or occasion",
+    "Document": "A file, note, article, message or record",
+    "Concept": "An idea, topic, method or field",
+    "Product": "A product, service or tool",
+    "Project": "An initiative or piece of work",
+}
+
+_KG_RELATION_TYPES = {
+    "related_to": "A general association",
+    "part_of": "Whole-part or membership",
+    "works_for": "A person employed by or affiliated with an organization",
+    "located_in": "A place or thing located in a place",
+    "created_by": "A thing made or authored by someone",
+    "mentions": "A document or message refers to something",
+    "depends_on": "One thing relies on another",
+    "same_as": "Two names for the same thing",
+}
+
+
+def _kg_type_questions(state: Any) -> Mapping[str, Question]:
+    kind = str(state.get("kind") or "entity").lower() if isinstance(state, Mapping) else "entity"
+    types = state.get("types") if isinstance(state, Mapping) else None
+    if isinstance(types, Mapping) and types:
+        options = {str(name): str(meaning or "type") for name, meaning in types.items()}
+    elif isinstance(types, (list, tuple)) and types:
+        options = {str(name): "type" for name in types}
+    else:
+        options = dict(_KG_RELATION_TYPES if kind == "relation" else _KG_ENTITY_TYPES)
+    options["new_type"] = "None of these fit; propose a new type"
+    return {
+        "type": Question.pick(
+            "Which type should `item` get in the graph? Pick `new_type` only when none of the "
+            "listed types fit.", options),
+    }
+
+
+def _kg_type_interpret(reading, context: Mapping[str, Any]) -> Outcome:
+    chosen = reading.pick("type")
+    if chosen == "new_type":
+        return Outcome("NEW_TYPE", "new_type",
+                       "none of the listed types fit; propose a new type for review")
+    confidence = reading.confidence("type")
+    if confidence is not None and confidence < 0.6:
+        return Outcome("REVIEW", "low_confidence", f"{chosen} scored {confidence:.2f} < 0.60")
+    suffix = f" at {confidence:.2f}" if confidence is not None else ""
+    return Outcome(chosen, "typed", f"best fit: {chosen}{suffix}")
+
+
+KG_TYPE = Recipe(name="kg_type", build_questions=_kg_type_questions,
+                 interpret=_kg_type_interpret)
+
+KG_INGEST = Recipe(
+    name="kg_ingest",
+    questions={
+        "in_scope": Question.truth(
+            "Is `item` about the entities, topics or relations this graph is meant to cover "
+            "(see `scope`)? Answer false when the item is unrelated to the graph's subject."),
+        "grounded": Question.truth(
+            "Is `item` directly supported by `source` (stated or clearly implied), rather than "
+            "inferred, assumed or hallucinated?"),
+        "durable": Question.truth(
+            "Is `item` a lasting fact worth storing, not small talk, a passing state or a "
+            "temporary detail?"),
+        "duplicate": Question.truth(
+            "Does `existing` already contain this entity, relation or fact?"),
+        "sensitive": Question.truth(
+            "Does `item` contain credentials, private keys, personal identifiers or other "
+            "material that should not be stored in the graph?"),
+    },
+    policy=Policy(
+        name="kg-ingest-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "QUARANTINE",
+                 "may contain sensitive material; do not store without a human look ({detail})"),
+            Rule("duplicate", at_least("duplicate", 0.7), "SKIP",
+                 "already in the graph ({detail})"),
+            Rule("out_of_scope", at_most("in_scope", 0.3), "SKIP",
+                 "outside this graph's scope ({detail})"),
+            Rule("ungrounded", at_most("grounded", 0.4), "REVIEW",
+                 "not clearly grounded in the source ({detail})"),
+            Rule("transient", at_most("durable", 0.3), "SKIP",
+                 "transient, not a lasting fact ({detail})"),
+            Rule("add", all_of(at_least("in_scope", 0.7), at_least("grounded", 0.7),
+                               at_least("durable", 0.7)), "ADD",
+                 "grounded, durable and in scope ({detail})"),
+        ),
+        default="REVIEW",
+    ),
+)
+
+KG_ASSERT = Recipe(
+    name="kg_assert",
+    questions={
+        "supported": Question.truth(
+            "Does `source` state or directly imply the relation `claim` "
+            "(subject - predicate -> object)?"),
+        "contradicted": Question.truth(
+            "Does `existing` contain a fact or relation that contradicts `claim`?"),
+        "plausible": Question.truth(
+            "Does `claim` make sense for the types of `subject` and `object` (domain and "
+            "range) and for the meaning of the predicate?"),
+        "sensitive": Question.truth(
+            "Does `claim` involve credentials, private identifiers or other sensitive material?"),
+    },
+    policy=Policy(
+        name="kg-assert-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "REVIEW",
+                 "sensitive material; assert deliberately ({detail})"),
+            Rule("contradicted", at_least("contradicted", 0.7), "CONFLICT",
+                 "conflicts with what the graph already holds ({detail})"),
+            Rule("unsupported", at_most("supported", 0.5), "REJECT",
+                 "the source does not support this relation ({detail})"),
+            Rule("implausible", at_most("plausible", 0.4), "REJECT",
+                 "implausible for these types ({detail})"),
+            Rule("assert", all_of(at_least("supported", 0.7), at_least("plausible", 0.7),
+                                  at_most("contradicted", 0.3)), "ASSERT",
+                 "supported by the source and consistent with the graph ({detail})"),
+        ),
+        default="REVIEW",
+    ),
+)
+
+KG_MERGE = Recipe(
+    name="kg_merge",
+    questions={
+        "same_entity": Question.truth(
+            "Do `node_a` and `node_b` refer to the same real-world entity (same person, "
+            "organization, place, thing or concept), judging by names, aliases, attributes and "
+            "context?"),
+        "type_compatible": Question.truth(
+            "Are the types of `node_a` and `node_b` compatible - the same type, or a subtype "
+            "or alias of each other?"),
+        "conflicting": Question.truth(
+            "Do `node_a` and `node_b` have attributes or relations that cannot both be true of "
+            "one entity (different birth dates, different founders, mutually exclusive places)?"),
+        "sensitive": Question.truth(
+            "Does either node carry sensitive attributes that merging would expose more widely?"),
+    },
+    policy=Policy(
+        name="kg-merge-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "REVIEW",
+                 "sensitive attributes; merge deliberately ({detail})"),
+            Rule("conflict", at_least("conflicting", 0.7), "REVIEW",
+                 "attributes conflict; a human should decide ({detail})"),
+            Rule("incompatible", at_most("type_compatible", 0.4), "KEEP_SEPARATE",
+                 "types are incompatible ({detail})"),
+            Rule("merge", all_of(at_least("same_entity", 0.85), at_least("type_compatible", 0.7),
+                                 at_most("conflicting", 0.3)), "MERGE",
+                 "same entity, compatible types ({detail})"),
+            Rule("possible", at_least("same_entity", 0.6), "REVIEW",
+                 "possible match; not certain ({detail})"),
+        ),
+        default="KEEP_SEPARATE",
+    ),
+)
+
+KG_CONFLICT = Recipe(
+    name="kg_conflict",
+    questions={
+        "same_scope": Question.truth(
+            "Do `new` and `existing` describe the same subject and predicate in the same scope "
+            "(same time period, place and context)? If they describe different times or "
+            "contexts, both may be true."),
+        "new_supported": Question.truth(
+            "Does `source` support `new` directly and specifically?"),
+        "new_quality": Question.truth(
+            "Is `source` more authoritative or reliable than the source recorded on `existing` "
+            "(primary over secondary, official over anecdotal, newer over older for a changed "
+            "fact)?"),
+        "existing_quality": Question.truth(
+            "Is `existing` still well supported by its own source and not known to be outdated?"),
+        "sensitive": Question.truth(
+            "Does either claim involve credentials, private identifiers or other sensitive "
+            "material?"),
+    },
+    policy=Policy(
+        name="kg-conflict-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "REVIEW",
+                 "sensitive material; resolve deliberately ({detail})"),
+            Rule("different_scope", at_most("same_scope", 0.3), "KEEP_BOTH",
+                 "different scope or time; both may hold ({detail})"),
+            Rule("supersede", all_of(at_least("new_supported", 0.7),
+                                     at_least("new_quality", 0.6)), "SUPERSEDE",
+                 "the new source is stronger ({detail})"),
+            Rule("keep_existing", all_of(at_least("existing_quality", 0.7),
+                                         at_most("new_supported", 0.5)), "KEEP_EXISTING",
+                 "the existing fact is better supported ({detail})"),
+        ),
+        default="REVIEW",
+    ),
+)
+
+KG_MAINTAIN = Recipe(
+    name="kg_maintain",
+    questions={
+        "still_true": Question.truth(
+            "Is `item` still true or current (not outdated, superseded or a past state)?"),
+        "referenced": Question.truth(
+            "Is `item` still referenced by other nodes, edges, notes or recent queries "
+            "(see `usage`)?"),
+        "confidence": Question.truth(
+            "Is `item` well supported by its sources and consistent with the rest of the graph?"),
+        "valuable": Question.truth(
+            "Would removing `item` lose important history or context?"),
+        "sensitive": Question.truth(
+            "Does `item` contain credentials, private identifiers or other sensitive material?"),
+    },
+    policy=Policy(
+        name="kg-maintain-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "REVIEW",
+                 "sensitive material; removal is deliberate ({detail})"),
+            Rule("prune", all_of(at_most("still_true", 0.3), at_most("referenced", 0.3),
+                                 at_most("confidence", 0.4), at_most("valuable", 0.3)), "PRUNE",
+                 "stale, unreferenced, weak and not valuable ({detail})"),
+            Rule("deprecate", at_most("still_true", 0.3), "DEPRECATE",
+                 "no longer true; keep as history ({detail})"),
+            Rule("keep", all_of(at_least("still_true", 0.7),
+                                any_of(at_least("referenced", 0.5),
+                                       at_least("confidence", 0.7))), "KEEP",
+                 "still true and referenced or well supported ({detail})"),
+        ),
+        default="REVIEW",
+    ),
+)
+
+_KG_RECIPES = (KG_TYPE, KG_INGEST, KG_ASSERT, KG_MERGE, KG_CONFLICT, KG_MAINTAIN)
+KG_TASKS = {"type": "kg_type", "ingest": "kg_ingest", "assert": "kg_assert",
+            "merge": "kg_merge", "conflict": "kg_conflict", "maintain": "kg_maintain"}
+
 _REGISTRY: dict[str, Recipe] = {recipe.name: recipe for recipe in (
-    APPROVAL, TOOL_GATE, EFFORT, CRON_GATE, TOOL_RESULT, FILE_CLASSIFY, FILE_CLEANUP)}
+    APPROVAL, TOOL_GATE, EFFORT, CRON_GATE, TOOL_RESULT, FILE_CLASSIFY, FILE_CLEANUP,
+    *_KG_RECIPES)}
 TOOL_RECIPES = ("approval", "tool_gate")
 
 

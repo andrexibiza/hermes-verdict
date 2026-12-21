@@ -68,6 +68,27 @@ policy decides.
   KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file.
 - `recipe: "tool_result"` with `state = {"tool", "arguments", "result", ...}` returns `flag` or
   `ok`; it powers the opt-in post-tool review.
+- Knowledge graph: `recipe: "kg_type"` with `state = {"item": {...}, "kind": "entity"|"relation", "types": {...}}`
+  picks a type from your ontology (or `NEW_TYPE`); `recipe: "kg_ingest"` with
+  `state = {"item", "scope", "source", "existing"}` returns ADD / SKIP / QUARANTINE / REVIEW;
+  `recipe: "kg_assert"` with `state = {"claim", "source", "existing"}` returns ASSERT / REJECT /
+  CONFLICT / REVIEW; `recipe: "kg_merge"` with `state = {"node_a", "node_b"}` returns MERGE /
+  KEEP_SEPARATE / REVIEW; `recipe: "kg_conflict"` with `state = {"new", "existing", "source"}`
+  returns SUPERSEDE / KEEP_EXISTING / KEEP_BOTH / REVIEW; `recipe: "kg_maintain"` with
+  `state = {"item", "usage"}` returns KEEP / DEPRECATE / PRUNE / REVIEW. From the CLI:
+  `hermes verdict graph <type|ingest|assert|merge|conflict|maintain> state.json [--short]`;
+  a JSON array of states runs each item.
+
+## Knowledge graph work
+
+Keep the graph's own rules in the state, not in the questions: `scope` (what the graph covers),
+`types` (your ontology), `source` (the passage the claim came from) and `existing` (the facts
+already in the graph). Run the recipes in order as a candidate flows through: `kg_type` to fit
+it into the ontology, `kg_ingest` to decide whether it enters, `kg_assert` for relations,
+`kg_merge` when a node might be a duplicate, `kg_conflict` when a new claim contradicts a stored
+fact, and `kg_maintain` on a schedule to keep, deprecate or prune what is there. A `SKIP`,
+`KEEP_SEPARATE`, `KEEP_EXISTING` or `PRUNE` is a decision — do not overrule it because the
+extraction model sounded confident; a `REVIEW` or `CONFLICT` is a question for a human.
 
 ## Custom recipes
 

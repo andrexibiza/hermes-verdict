@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-21
+
+- **Knowledge-graph recipes**: `kg_type` (ontology type from the types you pass), `kg_ingest`
+  (ADD / SKIP / QUARANTINE / REVIEW), `kg_assert` (ASSERT / REJECT / CONFLICT / REVIEW),
+  `kg_merge` (MERGE / KEEP_SEPARATE / REVIEW), `kg_conflict` (SUPERSEDE / KEEP_EXISTING /
+  KEEP_BOTH / REVIEW) and `kg_maintain` (KEEP / DEPRECATE / PRUNE / REVIEW).
+- **`hermes verdict graph <task> <state.json|->`**: run a graph recipe on one state or a JSON
+  array of states; `--short` prints verdict, rule and because only.
+- `/verdict graph <task> <state.json>` and `/verdict recipes` slash shortcuts.
+- 251 tests.
+
 ## 0.4.0 — 2026-12-21
 
 Built on the 0.3.x hardening (fail-closed cron gate, transactional purse, half-open breaker,

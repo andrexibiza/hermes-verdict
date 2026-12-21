@@ -8,13 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .endpoints import CATALOG, resolve_chain
-from .recipes import all_recipes, get as get_recipe, load_user_recipes
+from .recipes import KG_TASKS, all_recipes, get as get_recipe, load_user_recipes
 from .runtime import VERSION, build_gate
 from .schema import Brief, Question, Reading
 from .settings import Settings
 
-ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "log", "explain",
-           "outcome", "stats", "calibrate", "cache", "prune", "approval-test", "gate-cron")
+ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "log",
+           "explain", "outcome", "stats", "calibrate", "cache", "prune", "approval-test",
+           "gate-cron")
 
 
 def _dump(value) -> str:
@@ -203,6 +204,39 @@ def file_text(ctx, text: str, short: bool = False) -> str:
         return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
 
+def graph_text(ctx, text: str, short: bool = False) -> str:
+    """Run a knowledge-graph recipe on a JSON state (or a JSON array of states)."""
+    parts = (text or "").strip().split()
+    if not parts:
+        return ("usage: hermes verdict graph <" + "|".join(KG_TASKS) + "> <state.json|-> "
+                "[--short]")
+    task = parts[0].lower()
+    recipe_name = KG_TASKS.get(task, task if task.startswith("kg_") else f"kg_{task}")
+    path = parts[1] if len(parts) > 1 else "-"
+    try:
+        raw = sys.stdin.read() if not path or path == "-" else Path(path).read_text(encoding="utf-8")
+        state = json.loads(raw)
+    except Exception as exc:
+        return _dump({"error": f"could not read state: {exc}"})
+    try:
+        settings = Settings.from_ctx(ctx)
+        recipe = get_recipe(recipe_name, path=settings.recipes_file or None)
+        if recipe is None:
+            return _dump({"error": f"unknown graph task {task!r}; choose one of {sorted(KG_TASKS)}"})
+        gate = build_gate(ctx)
+        if isinstance(state, list):
+            results = []
+            for index, item in enumerate(state):
+                payload = gate.run(recipe, item, tag=f"graph:{task}").as_dict()
+                results.append({"index": index,
+                                "decision": _brief_decision(payload) if short else payload})
+            return _dump({"recipe": recipe.name, "count": len(results), "results": results})
+        payload = gate.run(recipe, state, tag=f"graph:{task}").as_dict()
+        return _dump(_brief_decision(payload) if short else payload)
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+
+
 def log_text(ctx, limit: int = 20) -> str:
     try:
         rows = build_gate(ctx).journal.tail(limit)
@@ -352,7 +386,7 @@ def setup_cli(parser) -> None:
     parser.add_argument("--answers", default=None,
                         help="try: run the policy on this answers JSON (file or inline) instead of calling a model")
     parser.add_argument("--short", action="store_true",
-                        help="file: print a compact verdict summary instead of the full JSON")
+                        help="file/graph: print a compact verdict summary instead of the full JSON")
 
 
 def make_cli(ctx):
@@ -373,6 +407,8 @@ def make_cli(ctx):
             print(recipes_text(ctx))
         elif action == "file":
             print(file_text(ctx, text, short=getattr(args, "short", False)))
+        elif action == "graph":
+            print(graph_text(ctx, text, short=getattr(args, "short", False)))
         elif action == "log":
             print(log_text(ctx, getattr(args, "limit", 20)))
         elif action == "explain":
@@ -413,4 +449,8 @@ def slash(ctx, raw: str) -> str:
         return calibrate_text(ctx)
     if action in ("explain", "why"):
         return explain_text(ctx, rest.strip())
-    return "usage: /verdict [status|probe <text>|log|stats|explain <id>]"
+    if action == "graph":
+        return graph_text(ctx, rest)
+    if action == "recipes":
+        return recipes_text(ctx)
+    return "usage: /verdict [status|probe <text>|log|stats|calibrate|explain <id>|recipes|graph <task> <state.json>]"
