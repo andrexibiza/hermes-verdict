@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-169%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-238%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -29,8 +29,10 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Pre-tool gate** | A `pre_tool_call` hook over chosen tools (`shadow` to log, `enforce` to act). `BLOCK` becomes a tool error; `ESCALATE` becomes Hermes's own human-approval gate. |
 | **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails closed (a run that cannot be judged is skipped, never silently woken); forces a wake after N skips. |
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
-| **`decide` tool** | Ask typed questions from any workflow — or call the built-in `approval` / `tool_gate` recipes. Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `probe` · `try` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **Post-tool review** | A `transform_tool_result` hook asks the `tool_result` recipe whether a tool output looks like a failure and (in `hint` mode) appends one `[verdict]` line with retry advice. Off by default. |
+| **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
+| **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -41,6 +43,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Decision cache** | Identical briefs inside `cache_ttl_s` (default 300 s) are answered from disk at zero cost. `fresh: true` skips it. |
 | **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. The check and the hold are one SQLite write transaction, so concurrent callers — in this process or another one sharing the profile's database — cannot race past a cap. Stale holds are reaped by `prune`. |
 | **Policy engine** | Rules are data: condition → verdict → reason. `explain` prints the full trace of every rule tested with its values. |
+| **Custom recipes** | Define your own questions and rules in `$HERMES_HOME/verdict/recipes.yaml`; `try --answers` simulates a policy with no model call. |
 | **Journal** | Each decision gets an id, answers, verdict, rule, trace, cost and latency. Mark outcomes (`upheld` / `overturned`) and `stats` reports agreement, spend and cache hits. |
 
 ## Quick start
@@ -186,6 +189,42 @@ The roster is shortlisted lexically (top `skill_router_roster`, default 12) and 
 
 It needs at least two skills; it is advisory and fail-open.
 
+### Post-tool review
+
+```bash
+hermes config set plugins.entries.verdict.settings.posttool_review shadow   # log only
+hermes config set plugins.entries.verdict.settings.posttool_review hint     # append a [verdict] line
+hermes config set plugins.entries.verdict.settings.posttool_review_tools '["terminal", "execute_code"]'
+```
+
+After a tool returns, the `tool_result` recipe asks two questions — did it fail, and is the
+failure transient — and in `hint` mode appends one line to the result:
+
+> [verdict] This tool result looks like a failure (failed 0.93 >= 0.7). Check it before continuing; consider retrying or adjusting the call.
+
+Off by default; `decide` results are never reviewed; fail-open.
+
+### File handling
+
+`file_classify` takes a file description and a list or mapping of folders and returns the
+folder to file it in, or `QUARANTINE` (unsafe to open), `REVIEW` (sensitive), `UNSORTED` (no fit).
+`file_cleanup` returns `REVIEW` (sensitive), `TRASH` (duplicate or easily recreated and not
+valuable), `KEEP` (valuable) or `ARCHIVE` (not clearly either). Both are ordinary recipes:
+
+```bash
+hermes verdict try file_cleanup state.json
+hermes verdict file ~/Downloads/archive.zip
+```
+
+```json
+{"file": {"name": "archive.zip", "size_bytes": 52428800, "age_days": 212},
+ "classification": {"decision": {"verdict": "Archives", "rule": "filed"}},
+ "cleanup": {"decision": {"verdict": "TRASH", "rule": "junk"}}}
+```
+
+The CLI helper reads stat data, a short text snippet for small text files, and the sibling
+folder names; it sends nothing else.
+
 ### Decide tool
 
 ```json
@@ -199,7 +238,10 @@ Or pass `"recipe": "approval"` / `"recipe": "tool_gate"` for the built-in questi
 
 ```bash
 hermes verdict status                 # chain, price, spend, cache, journal, breaker, last decision
+hermes verdict recipes                # built-in and user recipes
 hermes verdict try approval state.json  # run a recipe on a state file without an integration
+hermes verdict try approval state.json --answers answers.json   # simulate the policy, no model call
+hermes verdict file ~/Downloads/archive.zip   # classify + cleanup advice for one file
 hermes verdict log -n 5               # recent journal rows
 hermes verdict explain d-1a2b3c4d     # verdict, reason and the full rule trace
 hermes verdict outcome d-1a2b3c4d upheld   # or: overturned
@@ -214,6 +256,45 @@ hermes verdict prune                  # journal retention, expired cache rows, s
 - **Cache** — keyed by version, recipe, policy, brief fingerprint, context and the route chain (name, model, URL and price). Only raw answers are cached; the policy runs again, so changing thresholds changes cached verdicts immediately. Expired rows are pruned on each store; `cache_ttl_s: 0` disables it.
 - **Budgets** — caps: `per_call_cap_usd` (0.05), `hourly_cap_usd` (-1), `daily_cap_usd` (0.5), `monthly_cap_usd` (-1), `total_cap_usd` (5.0). Negative disables a cap; `0` blocks every call.
 - **Policy trace** — every rule tested is recorded (`matched`, `detail`, `guard`), so `explain` shows exactly why a verdict was reached and which values were compared.
+
+## Custom recipes and policies
+
+Point `recipes_file` at a YAML or JSON file (default `$HERMES_HOME/verdict/recipes.yaml`) and
+your recipes appear everywhere: the `decide` tool, `hermes verdict try`, `hermes verdict recipes`.
+
+```yaml
+recipes:
+  refund_triage:
+    questions:
+      angry: {type: noul, instructions: "Does `message` sound angry?"}
+      team:
+        type: choice
+        instructions: "Which team should handle `message`?"
+        criteria: {billing: "Payments and refunds", technical: "Bugs and outages"}
+    rules:
+      - name: anger
+        when: {at_least: [angry, 0.7]}
+        verdict: ESCALATE
+        because: "customer sounds angry ({detail})"
+      - name: billing
+        when: {all: [{equals: [team, billing]}, {not: {is_set: vip}}]}
+        verdict: BILLING_QUEUE
+    guards:
+      - name: vip_guard
+        when: {is_set: vip}
+        verdict: ESCALATE
+    default: TRIAGE
+```
+
+Conditions are data: `at_least`, `at_most`, `equals`, `is_set`, `all`, `any`, `not`. Rules run
+in order; the first match wins; guards run after a match and override it. Test a policy without
+a model call:
+
+```bash
+hermes verdict try refund_triage state.json --answers '{"angry": {"noul": 0.9}, "team": {"choice": "billing"}}'
+```
+
+A recipe cannot shadow a built-in name; a broken user file never affects built-in recipes.
 
 ## Settings
 
@@ -242,6 +323,8 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
 | `pretool_gate_fail` | `closed` | in enforce mode, an unreachable or unusable decision blocks the call (`open` = allow) |
 | `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything) |
+| `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`) |
+| `recipes_file` | `""` | YAML/JSON file with custom recipes; blank = `$HERMES_HOME/verdict/recipes.yaml`; reloaded per call |
 | `approval_command_chars` | `64000` | max command characters sent to the approval reviewer |
 
 ## Privacy and cost
