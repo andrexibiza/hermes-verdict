@@ -27,7 +27,11 @@ class DecisionCache:
 
     @contextmanager
     def _db(self):
+        is_new = not self.path.exists()
         conn = sqlite3.connect(self.path, timeout=10)
+        if is_new:
+            # The cache holds prompt-derived answers; keep it private to the profile user.
+            self.path.chmod(0o600)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             yield conn
@@ -61,6 +65,15 @@ class DecisionCache:
             count = conn.execute("SELECT COUNT(*) FROM cache").fetchone()[0]
             conn.execute("DELETE FROM cache")
         return int(count)
+
+    def prune(self, ttl_s: float, now: float | None = None) -> int:
+        """Drop rows older than the TTL so the cache cannot grow without bound."""
+        if ttl_s <= 0:
+            return 0
+        now = time.time() if now is None else float(now)
+        with self._lock, self._db() as conn:
+            cursor = conn.execute("DELETE FROM cache WHERE ts < ?", (now - float(ttl_s),))
+            return int(cursor.rowcount or 0)
 
     def stats(self, now: float | None = None) -> dict:
         now = time.time() if now is None else float(now)

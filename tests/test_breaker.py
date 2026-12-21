@@ -45,3 +45,28 @@ def test_corrupt_file_is_ignored(tmp_path):
     assert breaker.is_open("p") is False
     breaker.fail("p")
     assert breaker.snapshot()["p"]["fails"] == 1
+
+
+def test_half_open_admits_one_trial_then_reopens_on_failure(tmp_path):
+    clock = {"t": NOW}
+    breaker = make(tmp_path, clock, failures=1, cooldown_s=30)
+    breaker.fail("p")
+    assert breaker.is_open("p") is True
+    assert breaker.snapshot()["p"]["open"] is True
+    clock["t"] += 31
+    # cooled down: one trial is admitted, the next caller is still skipped
+    assert breaker.is_open("p") is False
+    assert breaker.is_open("p") is True
+    breaker.fail("p")  # the trial failed: re-open immediately
+    assert breaker.is_open("p") is True
+
+
+def test_half_open_trial_success_closes(tmp_path):
+    clock = {"t": NOW}
+    breaker = make(tmp_path, clock, failures=1, cooldown_s=30)
+    breaker.fail("p")
+    clock["t"] += 31
+    assert breaker.is_open("p") is False   # trial
+    breaker.success("p")                   # trial succeeded
+    assert breaker.is_open("p") is False
+    assert "p" not in breaker.snapshot()

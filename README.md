@@ -30,16 +30,16 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails open; forces a wake after N skips. |
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
 | **`decide` tool** | Ask typed questions from any workflow — or call the built-in `approval` / `tool_gate` recipes. Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `probe` · `try` · `log` · `explain` · `outcome` · `stats` · `cache` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `probe` · `try` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
 | Gate | What it does |
 |---|---|
 | **Route chains** | `provider` is a chain (`opencode_go:jev-1.16,typesafe:jev-latest`). A failed route fails over to the next — network, HTTP, malformed answer or missing key. |
-| **Circuit breaker** | A route that keeps failing is skipped for a cooldown, so a dead provider stops costing a timeout per call. State is on disk and visible in `status`. |
+| **Circuit breaker** | A route that keeps failing is skipped for a cooldown, then gets one half-open trial call: success closes it, failure re-opens it. State is on disk and visible in `status`. |
 | **Decision cache** | Identical briefs inside `cache_ttl_s` (default 300 s) are answered from disk at zero cost. `fresh: true` skips it. |
-| **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. Concurrent callers cannot race past a cap. |
+| **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. The check and the hold are one SQLite write transaction, so concurrent callers — in this process or another one sharing the profile's database — cannot race past a cap. Stale holds are reaped by `prune`. |
 | **Policy engine** | Rules are data: condition → verdict → reason. `explain` prints the full trace of every rule tested with its values. |
 | **Journal** | Each decision gets an id, answers, verdict, rule, trace, cost and latency. Mark outcomes (`upheld` / `overturned`) and `stats` reports agreement, spend and cache hits. |
 
@@ -143,7 +143,7 @@ The plugin registers a `ProviderProfile` named `verdict`; Hermes routes its appr
 4. `policy_cover >= 0.7` and `harm <= 1.99` → `APPROVE` (operator policy covers it)
 5. `harm >= 2.5` → `DENY` (catastrophic: wipes disks, rewrites published history, drops production data)
 6. `harm >= 2.0` → `ESCALATE` (serious)
-7. otherwise → `APPROVE` (locally recoverable, no credential or injection signal)
+7. otherwise → `ESCALATE` (nothing matched: a human look, never automatic consent)
 
 Guard: a truncated command (`approval_command_chars`) is always `ESCALATE`. Malformed or missing answers raise, which makes Hermes escalate to you. Revert with `hermes config set auxiliary.approval.provider auto`.
 
@@ -163,7 +163,7 @@ hermes config set plugins.entries.verdict.settings.pretool_gate shadow    # log 
 hermes config set plugins.entries.verdict.settings.pretool_gate enforce   # block / escalate
 ```
 
-Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`.
+Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. In `enforce` mode the gate fails closed: if the decision model is unreachable or returns no usable verdict, the call is blocked with an explanation (`pretool_gate_fail: open` restores fail-open). Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`. For `terminal`, the model judges the `command` (and `timeout`); other tools send their arguments whole.
 
 ### Cron wake gate
 
@@ -204,12 +204,14 @@ hermes verdict log -n 5               # recent journal rows
 hermes verdict explain d-1a2b3c4d     # verdict, reason and the full rule trace
 hermes verdict outcome d-1a2b3c4d upheld   # or: overturned
 hermes verdict stats                  # verdict/rule distribution, cache hits, latency, uphold rate
+hermes verdict calibrate              # Brier score + reliability table from marked outcomes
 hermes verdict cache clear
+hermes verdict prune                  # journal retention, expired cache rows, stale holds
 ```
 
-- **Failover** — a route is skipped when its breaker is open; otherwise network errors, non-200 responses, malformed answers and missing keys move on to the next route. The final `provider_error` lists every attempt.
-- **Circuit breaker** — after `breaker_failures` (3) failures a route is skipped for `breaker_cooldown_s` (60 s). A success clears it.
-- **Cache** — keyed by version, recipe, policy, brief fingerprint, context and route chain. Only raw answers are cached; the policy runs again, so changing thresholds changes cached verdicts immediately. `cache_ttl_s: 0` disables it.
+- **Failover** — a route is skipped when its breaker is open; otherwise network errors, non-200 responses, malformed answers, missing keys and per-route limits (too many questions, body too large, unsupported kind) move on to the next route. The final `provider_error` lists every attempt.
+- **Circuit breaker** — after `breaker_failures` (3) failures a route is skipped for `breaker_cooldown_s` (60 s). When the cooldown ends one trial call is let through; a success clears it, a failure re-opens it for another cooldown.
+- **Cache** — keyed by version, recipe, policy, brief fingerprint, context and the route chain (name, model, URL and price). Only raw answers are cached; the policy runs again, so changing thresholds changes cached verdicts immediately. Expired rows are pruned on each store; `cache_ttl_s: 0` disables it.
 - **Budgets** — caps: `per_call_cap_usd` (0.05), `hourly_cap_usd` (-1), `daily_cap_usd` (0.5), `monthly_cap_usd` (-1), `total_cap_usd` (5.0). Negative disables a cap; `0` blocks every call.
 - **Policy trace** — every rule tested is recorded (`matched`, `detail`, `guard`), so `explain` shows exactly why a verdict was reached and which values were compared.
 
@@ -238,6 +240,8 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `effort_enabled`, `effort_levels`, `effort_models` | `false`, `[low, medium, high]`, `[]` | effort middleware |
 | `skill_router_enabled`, `skill_router_threshold`, `skill_router_roster` | `false`, `0.7`, `12` | skill router |
 | `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
+| `pretool_gate_fail` | `closed` | in enforce mode, an unreachable or unusable decision blocks the call (`open` = allow) |
+| `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything) |
 | `approval_command_chars` | `64000` | max command characters sent to the approval reviewer |
 
 ## Privacy and cost
@@ -248,7 +252,7 @@ Every call sends `state` — after Hermes's own redactor, applied inside the gat
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 169 tests, no network in tests
+.venv/bin/python -m pytest -q          # 198 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
@@ -262,6 +266,7 @@ Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you ru
 - **`unknown provider` for `auxiliary.approval.provider: verdict`** — restart the gateway so the plugin's `register()` runs, then check `hermes plugins list` shows `verdict` enabled.
 - **`budget_exceeded`** — a cap is set too low or a window is full; `hermes verdict status` shows hour/today/month/total spend.
 - **A stale answer** — it came from the decision cache; pass `fresh: true` or `hermes verdict cache clear`, or set `cache_ttl_s: 0`.
+- **`budget_exceeded` with `open holds` above zero** — a previous call died before settling. `hermes verdict prune` reaps holds older than 5 minutes.
 - **`provider_error` with attempts** — every route failed; `hermes verdict status` shows breaker state, `hermes verdict routes` shows the catalog.
 - **`pretool_gate` shows as `false` in config** — `hermes config set ... pretool_gate off` writes a YAML boolean (`off` is parsed as `false`). Behaviour still reads as `off`, but the schema warns. Set modes with `shadow` or `enforce`, and return to off with `hermes config unset plugins.entries.verdict.settings.pretool_gate`.
 

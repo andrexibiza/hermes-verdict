@@ -93,6 +93,76 @@ class Journal:
             return False
         return True
 
+    def prune(self, keep: int) -> int:
+        """Rewrite the journal keeping the newest *keep* rows (0 = disabled).
+
+        The file is replaced atomically (0600) and a ``.1`` backup of the old file is
+        kept, so pruning never loses the history in one step.
+        """
+        if keep is None or int(keep) <= 0:
+            return 0
+        rows = self.rows()
+        keep = int(keep)
+        if len(rows) <= keep:
+            return 0
+        kept = rows[-keep:]
+        body = "".join(json.dumps(row, ensure_ascii=False, default=str) + "\n" for row in kept)
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        os.replace(self.path, self.path.with_suffix(".jsonl.1"))
+        os.replace(tmp, self.path)
+        return len(rows) - len(kept)
+
+    def calibration(self) -> dict:
+        """Score each noul answer against the operator outcome (Brier + reliability bins).
+
+        Only decisions with a recorded ``upheld``/``overturned`` outcome count. A DENY or
+        BLOCK that was upheld means the risk question was right (answer 1); an overturned
+        one means it was wrong (answer 0). ``noul`` answers are probabilities, so the
+        squared error is well defined per answer.
+        """
+        outcomes = self.outcomes()
+        samples: list[tuple[str, float, float]] = []
+        for row in self.rows():
+            decision_id = row.get("id")
+            outcome = outcomes.get(str(decision_id))
+            if outcome not in OUTCOMES:
+                continue
+            truth = 1.0 if outcome == "upheld" else 0.0
+            for qid, value in (row.get("answers") or {}).items():
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                if not 0.0 <= float(value) <= 1.0:
+                    continue
+                samples.append((str(qid), float(value), truth))
+        per_question: dict[str, dict] = {}
+        bins = {f"{low / 10:.1f}-{(low + 1) / 10:.1f}": {"n": 0, "sum_p": 0.0, "sum_y": 0.0}
+                for low in range(10)}
+        for qid, p, y in samples:
+            entry = per_question.setdefault(qid, {"n": 0, "brier_sum": 0.0})
+            entry["n"] += 1
+            entry["brier_sum"] += (p - y) ** 2
+            bucket = bins[f"{min(9, int(p * 10)) / 10:.1f}-{(min(9, int(p * 10)) + 1) / 10:.1f}"]
+            bucket["n"] += 1
+            bucket["sum_p"] += p
+            bucket["sum_y"] += y
+        for entry in per_question.values():
+            entry["brier"] = round(entry.pop("brier_sum") / entry["n"], 4)
+        reliability = {name: {"n": b["n"],
+                              "mean_p": round(b["sum_p"] / b["n"], 3) if b["n"] else None,
+                              "observed": round(b["sum_y"] / b["n"], 3) if b["n"] else None}
+                       for name, b in bins.items() if b["n"]}
+        total = sum(e["brier"] * e["n"] for e in per_question.values())
+        count = sum(e["n"] for e in per_question.values())
+        return {"graded_decisions": len({row.get("id") for row in self.rows()
+                                         if outcomes.get(str(row.get("id"))) in OUTCOMES}),
+                "samples": count,
+                "brier": round(total / count, 4) if count else None,
+                "per_question": dict(sorted(per_question.items())),
+                "reliability": reliability}
+
     def stats(self) -> dict:
         rows = self.rows()
         verdicts: dict[str, int] = {}

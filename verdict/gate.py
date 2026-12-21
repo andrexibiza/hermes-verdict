@@ -4,6 +4,11 @@ Order of operations: redact state, size-check, resolve the route chain, answer f
 decision cache when allowed, otherwise walk the routes with a budget hold, circuit breaker
 and failover; then run the recipe's policy, record the decision in the journal and cache
 the raw answers.
+
+Redaction is a boundary, not a best effort: if the redactor fails the call is refused rather
+than sending the original state. Every reserved budget hold is released on any failure, and
+a route whose per-route limits reject the brief is recorded and skipped instead of aborting
+the chain.
 """
 from __future__ import annotations
 
@@ -30,8 +35,10 @@ from .transport import Response
 class Transport(Protocol):
     def post(self, url: str, payload: bytes, headers: Mapping[str, str]) -> Response: ...
 
+
 logger = logging.getLogger(__name__)
 USER_AGENT = "hermes-verdict"
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 def redact_state(state: Any, redact: Callable[[str], str]) -> Any:
@@ -85,7 +92,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.2.0",
+                 redact: Callable[[str], str] | None = None, version: str = "0.3.0",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
@@ -136,8 +143,9 @@ class Gate:
             return brief
         try:
             state = redact_state(brief.state, self._redact)
-        except Exception:
-            return brief
+        except Exception as exc:
+            # Fail closed: an unredacted state must never leave the machine.
+            raise SpecError(f"redaction failed, refusing to send the state: {exc}") from None
         if state == brief.state:
             return brief
         return Brief.build(state, brief.questions)
@@ -149,7 +157,8 @@ class Gate:
             "policy": recipe.policy.name if (recipe and recipe.policy) else "",
             "brief": brief.fingerprint(),
             "context": {k: context[k] for k in sorted(context)},
-            "routes": [[route.name, route.model] for route in routes],
+            "routes": [[route.name, route.model, route.url, route.price_per_token]
+                       for route in routes],
         }, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -182,6 +191,7 @@ class Gate:
             "because": outcome.because if outcome is not None else "",
             "trace": [dict(step) for step in outcome.trace] if outcome is not None else [],
             "answers": dict(reading.values),
+            "repairs": list(reading.repairs),
             "provider": route, "model": model, "usd": round(usd, 8),
             "latency_ms": int(latency_ms), "cached": cached, "state_chars": state_chars,
             "attempts": [dict(attempt) for attempt in attempts],
@@ -251,96 +261,110 @@ class Gate:
                 attempts.append({"route": route.name, "outcome": "skipped", "reason": "breaker open"})
                 continue
             body = self._wire_bytes(brief, route.model)
-            self._check_limits(brief, route, len(body))
+            try:
+                self._check_limits(brief, route, len(body))
+            except UnsupportedBrief as exc:
+                # A route that cannot take this brief is skipped, not fatal to the chain.
+                attempts.append({"route": route.name, "outcome": "unsupported", "detail": str(exc)})
+                last_error = TransportError(str(exc), retryable=False)
+                continue
             tokens = max(1, len(body) // 4)
             estimate = tokens * route.price_per_token
             hold = self.purse.reserve(estimate, caps=self._caps(),
                                       utc_offset_hours=settings.cap_utc_offset_hours,
                                       now=self._now())
-            key = self._secret(route.key_env)
-            if not key and not route.key_optional:
-                self.purse.release(hold)
-                attempts.append({"route": route.name, "outcome": "missing_key", "reason": route.key_env})
-                last_error = TransportError(f"{route.name}: no {route.key_env} credential", retryable=False)
-                continue
-            headers = {"Content-Type": "application/json", "Accept": "application/json",
-                       "User-Agent": f"{USER_AGENT}/{self.version}"}
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
+            settled = False
             try:
-                response = self.transport.post(route.url, body, headers)
-            except TransportError as exc:
-                self.purse.release(hold)
-                if self.breaker is not None:
-                    self.breaker.fail(route.name)
-                attempts.append({"route": route.name, "outcome": "network_error", "detail": str(exc)})
-                last_error = exc
-                continue
-            if response.status != 200:
-                self.purse.release(hold)
-                if self.breaker is not None and (response.status >= 500 or response.status in (401, 403, 429)):
-                    self.breaker.fail(route.name)
-                snippet = response.body[:300].decode("utf-8", "replace")
-                if 300 <= response.status < 400:
-                    message = f"{route.name}: redirect HTTP {response.status} refused"
-                else:
-                    message = f"{route.name}: HTTP {response.status}: {snippet}"
-                last_error = TransportError(message, status=response.status, retryable=False)
-                attempts.append({"route": route.name, "outcome": "http_error", "status": response.status})
-                continue
-            if len(response.body) > 8 * 1024 * 1024:
-                self.purse.release(hold)
-                attempts.append({"route": route.name, "outcome": "oversized_response"})
-                last_error = TransportError(f"{route.name}: response larger than 8 MiB", retryable=False)
-                continue
-            try:
-                data = json.loads(response.body)
-            except ValueError:
-                data = None
-            if not isinstance(data, dict) or not isinstance(data.get("answers"), Mapping):
-                self.purse.release(hold)
-                if self.breaker is not None:
-                    self.breaker.fail(route.name)
-                attempts.append({"route": route.name, "outcome": "malformed_response"})
-                last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
-                continue
-            try:
-                reading = Reading.from_wire(brief, data["answers"])
-            except ReadingError as exc:
-                self.purse.release(hold)
-                if self.breaker is not None:
-                    self.breaker.fail(route.name)
-                attempts.append({"route": route.name, "outcome": "malformed_answers", "detail": str(exc)})
-                last_error = TransportError(f"{route.name}: {exc}", retryable=False)
-                continue
+                key = self._secret(route.key_env)
+                if not key and not route.key_optional:
+                    attempts.append({"route": route.name, "outcome": "missing_key", "reason": route.key_env})
+                    last_error = TransportError(f"{route.name}: no {route.key_env} credential", retryable=False)
+                    continue
+                headers = {"Content-Type": "application/json", "Accept": "application/json",
+                           "User-Agent": f"{USER_AGENT}/{self.version}"}
+                if key:
+                    headers["Authorization"] = f"Bearer {key}"
+                try:
+                    response = self.transport.post(route.url, body, headers)
+                except TransportError as exc:
+                    if self.breaker is not None:
+                        self.breaker.fail(route.name)
+                    attempts.append({"route": route.name, "outcome": "network_error", "detail": str(exc)})
+                    last_error = exc
+                    continue
+                if response.status != 200:
+                    if self.breaker is not None and (response.status >= 500 or response.status in (401, 403, 429)):
+                        self.breaker.fail(route.name)
+                    snippet = response.body[:300].decode("utf-8", "replace")
+                    if 300 <= response.status < 400:
+                        message = f"{route.name}: redirect HTTP {response.status} refused"
+                    else:
+                        message = f"{route.name}: HTTP {response.status}: {snippet}"
+                    last_error = TransportError(message, status=response.status, retryable=False)
+                    attempts.append({"route": route.name, "outcome": "http_error", "status": response.status})
+                    continue
+                if len(response.body) > MAX_RESPONSE_BYTES:
+                    attempts.append({"route": route.name, "outcome": "oversized_response"})
+                    last_error = TransportError(f"{route.name}: response larger than 8 MiB", retryable=False)
+                    continue
+                try:
+                    data = json.loads(response.body)
+                except ValueError:
+                    data = None
+                if not isinstance(data, dict) or not isinstance(data.get("answers"), Mapping):
+                    if self.breaker is not None:
+                        self.breaker.fail(route.name)
+                    attempts.append({"route": route.name, "outcome": "malformed_response"})
+                    last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
+                    continue
+                try:
+                    reading = Reading.from_wire(brief, data["answers"])
+                except ReadingError as exc:
+                    if self.breaker is not None:
+                        self.breaker.fail(route.name)
+                    attempts.append({"route": route.name, "outcome": "malformed_answers", "detail": str(exc)})
+                    last_error = TransportError(f"{route.name}: {exc}", retryable=False)
+                    continue
 
-            usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
-            tokens_in = int(usage.get("input_tokens") or tokens)
-            tokens_out = int(usage.get("output_tokens") or 0)
-            usd = tokens_in * route.price_per_token
-            model_used = str(data.get("model") or route.model)
-            latency = int(response.elapsed_ms)
-            self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
-                              usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
-                              latency_ms=latency, now=self._now())
-            if self.breaker is not None:
-                self.breaker.success(route.name)
-            outcome = recipe.conclude(reading, context) if recipe is not None else None
-            if use_cache and ttl > 0:
-                self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
-                                           "model": model_used}, now=self._now())
-            decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
-                                       outcome=outcome, route=route.name, model=model_used,
-                                       usd=usd, latency_ms=latency, cached=False,
-                                       state_chars=len(body), attempts=tuple(attempts))
-            self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
-                                 "questions": brief.wire()["questions"], "answers": reading.raw,
-                                 "provider": route.name, "model": model_used,
-                                 "usd": round(usd, 8)})
-            return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
-                            route=route.name, model=model_used, usd=round(usd, 8),
-                            latency_ms=latency, cached=False, decision_id=decision_id,
-                            attempts=tuple(attempts), tokens_in=tokens_in, tokens_out=tokens_out)
+                usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
+                tokens_in = int(usage.get("input_tokens") or tokens)
+                tokens_out = int(usage.get("output_tokens") or 0)
+                usd = tokens_in * route.price_per_token
+                model_used = str(data.get("model") or route.model)
+                latency = int(response.elapsed_ms)
+                self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
+                                  usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
+                                  latency_ms=latency, now=self._now())
+                settled = True
+                if self.breaker is not None:
+                    self.breaker.success(route.name)
+                outcome = recipe.conclude(reading, context) if recipe is not None else None
+                if use_cache and ttl > 0:
+                    self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
+                                               "model": model_used}, now=self._now())
+                    try:
+                        # Keep the cache bounded without a background job.
+                        self.cache.prune(ttl, now=self._now())
+                    except Exception as exc:
+                        logger.debug("verdict: cache prune skipped: %s", exc)
+                decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
+                                           outcome=outcome, route=route.name, model=model_used,
+                                           usd=usd, latency_ms=latency, cached=False,
+                                           state_chars=len(body), attempts=tuple(attempts))
+                self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
+                                     "questions": brief.wire()["questions"], "answers": reading.raw,
+                                     "provider": route.name, "model": model_used,
+                                     "usd": round(usd, 8)})
+                return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
+                                route=route.name, model=model_used, usd=round(usd, 8),
+                                latency_ms=latency, cached=False, decision_id=decision_id,
+                                attempts=tuple(attempts), tokens_in=tokens_in, tokens_out=tokens_out)
+            finally:
+                if not settled:
+                    try:
+                        self.purse.release(hold)
+                    except Exception as exc:  # a failed release must not mask the real error
+                        logger.debug("verdict: could not release hold %s: %s", hold, exc)
 
         detail = str(last_error) if last_error is not None else "no route answered"
         raise RouteError(f"all routes failed: {detail}", attempts=tuple(attempts))

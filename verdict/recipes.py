@@ -86,7 +86,10 @@ APPROVAL = Recipe(
             Rule("serious", at_least("harm", 2.0), "ESCALATE",
                  "damage could be serious ({detail})"),
         ),
-        default="APPROVE",
+        # The default must not be APPROVE: an approval nobody could judge is not a yes.
+        # A reading that answers every question is judged by the rules above; when none
+        # matched (e.g. all values 0.0) the safe answer is a human look, not automatic consent.
+        default="ESCALATE",
         guards=(
             Rule("truncated", is_set("truncated"), "ESCALATE",
                  "the command was cut short before it could be judged"),

@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0 — 2026-12-21
+
+Review-driven hardening: the fixes below each come from a reproduced defect, and each has a
+regression test. 198 tests.
+
+- **Purse**: cap check and hold insert now run in one `BEGIN IMMEDIATE` transaction, so two
+  processes sharing `purse.sqlite` cannot both pass a cap (was: per-instance lock only).
+  Holds carry their timestamp; `reap()` removes holds older than `hold_ttl_s` (300 s).
+  The database is created 0600.
+- **Gate**: a failing redactor refuses the call (`SpecError`) instead of sending the original
+  state; every reserved hold is released in a `finally` on any failure, including a failing
+  `settle`; a route whose per-route limits reject the brief is recorded as an `unsupported`
+  attempt and the chain fails over instead of aborting; the decision cache key now binds each
+  route's URL and price.
+- **Settings**: new `pretool_gate_fail` (`closed` by default: in enforce mode an unreachable or
+  unusable decision blocks the call, matching Hermes's own `pre_tool_call` policy) and
+  `journal_max_rows` (journal retention for `prune`, `0` = keep everything).
+- **Tool gate**: fails closed in enforce mode; for `terminal` it reviews the `command` (and
+  `timeout`) instead of every argument.
+- **Breaker**: half-open state — after a cooldown exactly one trial call is admitted; success
+  closes, failure re-opens immediately.
+- **Reading**: coerces unambiguous answer types (bool/string → probability) and records the
+  repairs in the journal (`explain` shows them). Out-of-range numbers are still errors.
+- **Approval policy**: the fallback is now `ESCALATE`, not `APPROVE`; an approval nobody could
+  judge is not a yes. Benign commands covered by operator policy still approve via
+  `policy_cover`.
+- **Journal**: `calibration()` (Brier score, per-question and reliability bins from marked
+  outcomes) and `prune(keep)` with a `.1` backup. **Cache**: `prune(ttl)` runs after each store.
+- **CLI**: `calibrate` and `prune` actions; `status` shows every cap, including disabled ones,
+  and half-open breakers.
+- **Tests**: the documented `pytest -q` now passes (the repo-root `__init__.py` no longer breaks
+  when imported without a parent package); new suites for purse concurrency, gate hardening,
+  retention/calibration, runtime redaction and fail-closed tool gating.
+
 ## 0.2.0 — 2026-12-21
 
 Complete rewrite of the core as an original design. No code is adapted from other plugins.

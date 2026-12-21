@@ -1,0 +1,72 @@
+"""Retention and calibration: the journal can be pruned and scored against outcomes."""
+import json
+import stat
+
+from verdict.cache import DecisionCache
+from verdict.journal import Journal
+
+NOW = 1_700_000_000.0
+
+
+def _row(answers, verdict="DENY"):
+    return {"recipe": "approval", "tag": "t", "verdict": verdict, "rule": "r", "because": "",
+            "trace": [], "answers": answers, "provider": "p", "model": "m", "usd": 0.0,
+            "latency_ms": 1, "cached": False, "state_chars": 2, "attempts": []}
+
+
+def test_journal_prune_keeps_the_newest_and_a_backup(tmp_path):
+    journal = Journal(tmp_path / "journal.jsonl")
+    ids = [journal.record(_row({"harm": 1.0})) for _ in range(5)]
+    removed = journal.prune(2)
+    assert removed == 3
+    kept = [row["id"] for row in journal.rows()]
+    assert kept == ids[-2:]
+    backup = tmp_path / "journal.jsonl.1"
+    assert backup.exists()
+    assert len([line for line in backup.read_text(encoding="utf-8").splitlines() if line]) == 5
+    assert stat.S_IMODE((tmp_path / "journal.jsonl").stat().st_mode) == 0o600
+    assert journal.prune(0) == 0  # disabled
+
+
+def test_calibration_scores_noul_answers_against_outcomes(tmp_path):
+    journal = Journal(tmp_path / "journal.jsonl")
+    right = journal.record(_row({"harm": 0.9, "remote_egress": 0.8}, verdict="DENY"))
+    wrong = journal.record(_row({"harm": 0.9, "remote_egress": 0.8}, verdict="DENY"))
+    journal.record(_row({"harm": 0.1}))  # ungraded: ignored
+    journal.mark(right, "upheld")
+    journal.mark(wrong, "overturned")
+    report = journal.calibration()
+    assert report["graded_decisions"] == 2
+    assert report["samples"] == 4
+    harm = report["per_question"]["harm"]
+    # (0.1^2 + 0.9^2) / 2 = 0.41
+    assert harm["n"] == 2 and harm["brier"] == 0.41
+    assert report["brier"] == 0.375  # (0.01 + 0.81 + 0.04 + 0.64) / 4
+    assert report["reliability"]["0.9-1.0"] == {"n": 2, "mean_p": 0.9, "observed": 0.5}
+    assert report["reliability"]["0.8-0.9"] == {"n": 2, "mean_p": 0.8, "observed": 0.5}
+
+
+def test_calibration_is_empty_without_outcomes(tmp_path):
+    journal = Journal(tmp_path / "journal.jsonl")
+    journal.record(_row({"harm": 0.5}))
+    report = journal.calibration()
+    assert report["samples"] == 0 and report["brier"] is None and report["reliability"] == {}
+
+
+def test_cache_prune_drops_expired_rows(tmp_path):
+    cache = DecisionCache(tmp_path / "cache.sqlite")
+    cache.put("k1", {"answers": {}}, now=NOW - 1000)
+    cache.put("k2", {"answers": {}}, now=NOW)
+    assert cache.prune(300, now=NOW) == 1
+    assert cache.stats(now=NOW)["entries"] == 1
+    assert cache.get("k2", 300, now=NOW) == {"answers": {}}
+    assert cache.prune(0, now=NOW) == 0
+
+
+def test_sqlite_files_are_private(tmp_path):
+    from verdict.purse import Purse
+    cache = DecisionCache(tmp_path / "cache.sqlite")
+    purse = Purse(tmp_path / "purse.sqlite")
+    assert stat.S_IMODE(cache.path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(purse.path.stat().st_mode) == 0o600
+    assert json.loads('{"ok": true}')["ok"] is True

@@ -1,5 +1,5 @@
 name: verdict
-version: 0.2.0
+version: 0.3.0
 manifest_version: 2
 api_version: 1
 description: >-
@@ -149,6 +149,17 @@ config_schema:
     type: list
     default: [terminal, write_file, patch]
     label: Tools the gate reviews
+  pretool_gate_fail:
+    type: str
+    choices: [closed, open]
+    default: closed
+    label: Pre-tool gate failure mode
+    description: "closed = an unreachable or unusable decision blocks the call in enforce mode (Hermes's own pre_tool_call policy); open = allow it."
+  journal_max_rows:
+    type: int
+    default: 0
+    label: Journal retention (rows)
+    description: "0 = keep everything. `hermes verdict prune` keeps only the newest N rows and leaves a .1 backup."
   approval_command_chars:
     type: int
     default: 64000

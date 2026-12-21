@@ -58,8 +58,8 @@ policy decides.
   returns `verdict` APPROVE/DENY/ESCALATE. The model rates five facts — harm (0–3), policy cover,
   reviewer bait, credential access, remote egress — and the policy decides: injection →
   ESCALATE, credentials + egress → DENY, credentials → ESCALATE, policy cover (harm < 2) →
-  APPROVE, harm ≥ 2.5 → DENY, harm ≥ 2.0 → ESCALATE, else APPROVE. A truncated command is never
-  approved.
+  APPROVE, harm ≥ 2.5 → DENY, harm ≥ 2.0 → ESCALATE, else ESCALATE (an approval nobody could
+  judge is not a yes). A truncated command is never approved.
 - `recipe: "tool_gate"` with `state = {"tool": "...", "arguments": {...}}` returns
   ALLOW/BLOCK/ESCALATE: exfiltration or destructive → BLOCK, credentials only → ESCALATE.
 
@@ -68,7 +68,9 @@ policy decides.
 `decision.verdict` is the outcome, `decision.rule` names the rule that fired, `decision.because`
 explains it, and `decision.trace` lists every rule tested with its values. `hermes verdict
 explain <id>` prints the same trace for a past decision; `hermes verdict stats` shows spend,
-cache hits and operator uphold rate.
+cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded answers against
+marked outcomes (Brier score and a reliability table per question) so thresholds can be tuned
+from evidence instead of guesses.
 
 ## Providers and limits
 

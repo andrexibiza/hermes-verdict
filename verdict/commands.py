@@ -11,11 +11,15 @@ from .schema import Brief, Question
 from .settings import Settings
 
 ACTIONS = ("status", "routes", "providers", "probe", "try", "log", "explain", "outcome",
-           "stats", "cache", "approval-test", "gate-cron")
+           "stats", "calibrate", "cache", "prune", "approval-test", "gate-cron")
 
 
 def _dump(value) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+def _cap(value: float, label: str) -> str:
+    return f"<{label} ${value:.2f}>" if value >= 0 else f"{label} off"
 
 
 def status_text(ctx) -> str:
@@ -31,8 +35,15 @@ def status_text(ctx) -> str:
             f"verdict {VERSION}",
             "chain: " + " -> ".join(f"{route.name}:{route.model}" for route in routes),
             f"price: ${routes[0].price_per_token * 1_000_000:.4f} per 1M input tokens (first route)",
-            f"spend: hour ${spend['hour_usd']:.6f}  today ${spend['today_usd']:.6f} / ${settings.daily_cap_usd:.2f}  "
-            f"month ${spend['month_usd']:.6f}  total ${spend['total_usd']:.6f} / ${settings.total_cap_usd:.2f}",
+            f"spend: hour ${spend['hour_usd']:.6f}  today ${spend['today_usd']:.6f}  "
+            f"month ${spend['month_usd']:.6f}  total ${spend['total_usd']:.6f}",
+            "caps: " + "  ".join((
+                _cap(settings.hourly_cap_usd, "hour"),
+                _cap(settings.daily_cap_usd, "day"),
+                _cap(settings.monthly_cap_usd, "month"),
+                _cap(settings.total_cap_usd, "total"),
+                f"per-call ${settings.per_call_cap_usd:.2f}" if settings.per_call_cap_usd >= 0 else "per-call off",
+            )),
             f"calls: {spend['calls']}  open holds: {spend['open_holds']}",
             f"cache: {cache['entries']} entries (ttl {settings.cache_ttl_s:g}s)",
             f"journal: {journal['decisions']} decisions, {journal['cached']} cached, "
@@ -42,7 +53,7 @@ def status_text(ctx) -> str:
             snapshot = gate.breaker.snapshot()
             if snapshot:
                 lines.append("breaker: " + ", ".join(
-                    f"{name} {'open' if state['open'] else 'fails=' + str(state['fails'])}"
+                    f"{name} {'open' if state['open'] else ('half-open' if state.get('half_open') else 'fails=' + str(state['fails']))}"
                     for name, state in sorted(snapshot.items())))
         tail = gate.journal.tail(1)
         if tail:
@@ -123,6 +134,8 @@ def explain_text(ctx, decision_id: str = "") -> str:
         f"cost: ${float(row.get('usd') or 0):.6f}  latency: {row.get('latency_ms')} ms"
         f"{'  (cached)' if row.get('cached') else ''}",
     ]
+    if row.get("repairs"):
+        lines.append(f"repaired answers: {'; '.join(row['repairs'])}")
     trace = row.get("trace") or []
     if trace:
         lines.append("trace:")
@@ -152,6 +165,31 @@ def stats_text(ctx) -> str:
         return _dump({"journal": gate.journal.stats(),
                       "spend": gate.purse.spend(utc_offset_hours=settings.cap_utc_offset_hours),
                       "cache": gate.cache.stats()})
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def calibrate_text(ctx) -> str:
+    try:
+        gate = build_gate(ctx)
+        report = gate.journal.calibration()
+        if not report["samples"]:
+            return ("no graded decisions yet: mark outcomes with "
+                    "`hermes verdict outcome <id> upheld|overturned`, then re-run calibrate")
+        return _dump(report)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
+def prune_text(ctx) -> str:
+    try:
+        gate = build_gate(ctx)
+        settings = Settings.from_ctx(ctx)
+        return json.dumps({
+            "journal_rows_removed": gate.journal.prune(settings.journal_max_rows),
+            "cache_rows_removed": gate.cache.prune(settings.cache_ttl_s),
+            "holds_reaped": gate.purse.reap(),
+        })
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
@@ -238,8 +276,12 @@ def make_cli(ctx):
             print(outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else ""))
         elif action == "stats":
             print(stats_text(ctx))
+        elif action == "calibrate":
+            print(calibrate_text(ctx))
         elif action == "cache":
             print(cache_text(ctx, text.strip() or "stats"))
+        elif action == "prune":
+            print(prune_text(ctx))
         elif action == "approval-test":
             print(approval_test_text(ctx, text,
                                      through_hermes=bool(getattr(args, "through_hermes", False))))
@@ -261,6 +303,8 @@ def slash(ctx, raw: str) -> str:
         return probe_text(ctx, rest)
     if action == "stats":
         return stats_text(ctx)
+    if action in ("calibrate", "cal"):
+        return calibrate_text(ctx)
     if action in ("explain", "why"):
         return explain_text(ctx, rest.strip())
     return "usage: /verdict [status|probe <text>|log|stats|explain <id>]"

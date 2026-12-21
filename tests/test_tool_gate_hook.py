@@ -54,6 +54,29 @@ def test_off_and_other_tools_are_not_evaluated():
     assert gate.calls == []
 
 
-def test_errors_fail_open():
+def test_errors_fail_closed_in_enforce():
     hook = tool_gate.make_hook(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
+    result = hook(tool_name="terminal", args={"command": "ls"})
+    assert result["action"] == "block" and "could not review" in result["message"]
+
+
+def test_errors_fail_open_when_configured():
+    hook = tool_gate.make_hook(ctx(pretool_gate_fail="open"),
+                              gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
     assert hook(tool_name="terminal", args={"command": "ls"}) is None
+
+
+def test_terminal_review_sends_the_command_not_every_argument():
+    gate = FakeGate(decision("ALLOW", "default", ""))
+    hook = tool_gate.make_hook(ctx(), gate_factory=lambda: gate)
+    hook(tool_name="terminal", args={"command": "ls -la", "timeout": 30, "background": True,
+                                    "description": "list files"})
+    assert gate.calls[0][2] == {"tool": "terminal", "arguments": {"command": "ls -la", "timeout": 30}}
+
+
+def test_other_tools_send_their_arguments_whole():
+    gate = FakeGate(decision("ALLOW", "default", ""))
+    hook = tool_gate.make_hook(ctx(), gate_factory=lambda: gate)
+    args = {"path": "notes.md", "content": "hello"}
+    hook(tool_name="write_file", args=args)
+    assert gate.calls[0][2] == {"tool": "write_file", "arguments": args}

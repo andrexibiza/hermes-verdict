@@ -148,6 +148,7 @@ class Reading:
     raw: Mapping[str, Any]
     spreads: Mapping[str, Mapping[str, float]]
     confidences: Mapping[str, float]
+    repairs: tuple = ()
 
     @classmethod
     def from_wire(cls, brief: Brief, answers: Any) -> "Reading":
@@ -156,12 +157,40 @@ class Reading:
         values: dict[str, Any] = {}
         spreads: dict[str, dict[str, float]] = {}
         confidences: dict[str, float] = {}
+        repairs: list[str] = []
+
+        def note(qid: str, what: str) -> None:
+            repairs.append(f"{qid}: {what}")
+
+        def probability(qid: str, raw: Any) -> float | None:
+            # A model that answers true/false (or "0.8" as a string) still means a probability;
+            # coerce that and record the repair. An out-of-range number stays an error: it is a
+            # broken answer, not a confident one, and must fail over or escalate.
+            if isinstance(raw, bool):
+                note(qid, f"bool {raw} -> {float(raw)}")
+                return float(raw)
+            if isinstance(raw, str):
+                text = raw.strip().lower()
+                if text in ("true", "yes"):
+                    note(qid, f"{raw!r} -> 1.0")
+                    return 1.0
+                if text in ("false", "no"):
+                    note(qid, f"{raw!r} -> 0.0")
+                    return 0.0
+                try:
+                    value = float(text)
+                except ValueError:
+                    return None
+                note(qid, f"{raw!r} -> {value}")
+                return value
+            return _number(raw)
+
         for qid, q in brief.items:
             entry = answers.get(qid)
             if not isinstance(entry, Mapping):
                 raise ReadingError(f"{qid}: no answer")
             if q.kind == "noul":
-                value = _number(entry.get("noul"))
+                value = probability(qid, entry.get("noul"))
                 if value is None or not 0.0 <= value <= 1.0:
                     raise ReadingError(f"{qid}: noul {entry.get('noul')!r} is not a probability")
                 values[qid] = value
@@ -195,7 +224,8 @@ class Reading:
                 conf = _number(entry.get("confidence"))
                 if conf is not None:
                     confidences[qid] = min(1.0, max(0.0, conf))
-        return cls(values=values, raw=dict(answers), spreads=spreads, confidences=confidences)
+        return cls(values=values, raw=dict(answers), spreads=spreads, confidences=confidences,
+                   repairs=tuple(repairs))
 
     def p(self, qid: str) -> float:
         return float(self.values[qid])

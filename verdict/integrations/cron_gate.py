@@ -1,6 +1,14 @@
-"""Cron wake gate: should this scheduled agent run do anything?"""
+"""Cron wake gate: should this scheduled agent run do anything?
+
+The skip counter is per job: one job's skips never force a wake for another. The job is
+identified by ``job_id`` when given, else by a ``job``/``job_id``/``id``/``name`` field in
+the state, else by the whole state's fingerprint (so an unnamed job still gets its own
+counter instead of sharing one global bucket).
+"""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 
 from ..runtime import build_gate
@@ -8,12 +16,30 @@ from ..runtime import build_gate
 logger = logging.getLogger(__name__)
 
 
-def gate(ctx, state, *, gate_factory=None, state_store=None, force_after: int = 5) -> dict:
+def job_key(state, job_id: str | None = None) -> str:
+    """A stable per-job key for the skip counter."""
+    if job_id:
+        return str(job_id)
+    if isinstance(state, dict):
+        for field in ("job", "job_id", "id", "name"):
+            value = state.get(field)
+            if value:
+                return str(value)
+    try:
+        blob = json.dumps(state, sort_keys=True, ensure_ascii=True, default=str)
+    except (TypeError, ValueError):
+        blob = repr(state)
+    return "state-" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+def gate(ctx, state, *, gate_factory=None, state_store=None, force_after: int = 5,
+         job_id: str | None = None) -> dict:
     store = state_store if state_store is not None else getattr(ctx, "state", None)
+    key = f"skips:{job_key(state, job_id)}"
     skips = 0
     try:
         if store is not None:
-            skips = int(store.get("skips", 0) or 0)
+            skips = int(store.get(key, 0) or 0)
     except Exception:
         skips = 0
     try:
@@ -23,16 +49,16 @@ def gate(ctx, state, *, gate_factory=None, state_store=None, force_after: int = 
         verdict = decision.outcome.verdict if decision.outcome is not None else "skip"
         if verdict == "wake":
             if store is not None:
-                store.set("skips", 0)
-            return {"wakeAgent": True, "reason": "worth_running", "p": probability}
+                store.set(key, 0)
+            return {"wakeAgent": True, "reason": "worth_running", "p": probability, "job": key}
         skips += 1
         if force_after > 0 and skips >= force_after:
             if store is not None:
-                store.set("skips", 0)
-            return {"wakeAgent": True, "reason": "forced_after_skips", "p": probability}
+                store.set(key, 0)
+            return {"wakeAgent": True, "reason": "forced_after_skips", "p": probability, "job": key}
         if store is not None:
-            store.set("skips", skips)
-        return {"wakeAgent": False, "reason": "nothing_new", "p": probability}
+            store.set(key, skips)
+        return {"wakeAgent": False, "reason": "nothing_new", "p": probability, "job": key}
     except Exception as exc:
         logger.debug("verdict cron gate: fail-open (%s)", exc)
-        return {"wakeAgent": True, "reason": "fail_open"}
+        return {"wakeAgent": True, "reason": "fail_open", "job": key}

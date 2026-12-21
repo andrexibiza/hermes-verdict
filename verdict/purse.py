@@ -2,8 +2,10 @@
 
 Before a request is sent the gate reserves its estimated cost as a hold. When the real
 usage comes back the hold is settled into an entry with the actual cost; a failed request
-releases its hold. Sums always include open holds, so concurrent callers cannot race past
-a cap.
+releases its hold. Cap checks and the hold insert happen inside one ``BEGIN IMMEDIATE``
+transaction, so concurrent callers -- in this process or another one sharing the same
+database file -- cannot race past a cap. Holds carry a timestamp and can be reaped when
+a caller died between reserve and release.
 """
 from __future__ import annotations
 
@@ -36,9 +38,11 @@ CREATE TABLE IF NOT EXISTS holds (
   ts REAL NOT NULL,
   usd REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS holds_ts ON holds(ts);
 """
 
 WINDOWS = ("hourly", "daily", "monthly", "total")
+DEFAULT_HOLD_TTL_S = 300.0
 
 
 def _tz(offset_hours: int) -> timezone:
@@ -58,20 +62,34 @@ def month_start(now: float, utc_offset_hours: int = 0) -> float:
 
 
 class Purse:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, hold_ttl_s: float = DEFAULT_HOLD_TTL_S):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.hold_ttl_s = float(hold_ttl_s)
         self._lock = threading.Lock()
         with self._db() as conn:
             conn.executescript(_SCHEMA)
 
     @contextmanager
-    def _db(self):
-        conn = sqlite3.connect(self.path, timeout=10)
+    def _db(self, *, immediate: bool = False):
+        is_new = not self.path.exists()
+        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        if is_new:
+            # Spend data stays private to the profile user.
+            self.path.chmod(0o600)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
+            if immediate:
+                # One writer at a time across every connection and process: the cap
+                # check and the hold insert become a single atomic step.
+                conn.execute("BEGIN IMMEDIATE")
             yield conn
-            conn.commit()
+            if immediate:
+                conn.execute("COMMIT")
+        except BaseException:
+            if immediate and conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
         finally:
             conn.close()
 
@@ -94,7 +112,7 @@ class Purse:
         starts = {"hourly": now - 3600.0, "daily": day_start(now, utc_offset_hours),
                   "monthly": month_start(now, utc_offset_hours), "total": None}
         labels = {"hourly": "this hour", "daily": "today", "monthly": "this month", "total": "all time"}
-        with self._lock, self._db() as conn:
+        with self._lock, self._db(immediate=True) as conn:
             for window in WINDOWS:
                 cap = float(caps.get(window, -1))
                 if cap < 0:
@@ -124,6 +142,14 @@ class Purse:
     def release(self, hold_id: int) -> None:
         with self._lock, self._db() as conn:
             conn.execute("DELETE FROM holds WHERE id = ?", (int(hold_id),))
+
+    def reap(self, *, now: float | None = None, older_than_s: float | None = None) -> int:
+        """Delete holds older than the TTL (a caller died before settle/release)."""
+        now = time.time() if now is None else float(now)
+        age = self.hold_ttl_s if older_than_s is None else float(older_than_s)
+        with self._lock, self._db() as conn:
+            cursor = conn.execute("DELETE FROM holds WHERE ts < ?", (now - age,))
+            return int(cursor.rowcount or 0)
 
     def spend(self, *, now: float | None = None, utc_offset_hours: int = 0) -> dict:
         now = time.time() if now is None else float(now)

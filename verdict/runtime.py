@@ -1,6 +1,7 @@
 """Assemble the Gate from a Hermes plugin ctx. Hermes imports stay inside functions."""
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 
 from .breaker import Breaker
@@ -11,7 +12,7 @@ from .purse import Purse
 from .settings import Settings
 from .transport import HttpTransport
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def get_secret(name: str) -> str:
@@ -27,17 +28,25 @@ def _default_data_dir() -> Path:
     return Path(plugin_data_dir("verdict"))
 
 
+def _private_directory(directory: Path) -> None:
+    """Plugin data holds spend records and prompt-derived answers: keep it owner-only."""
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.chmod(stat.S_IRWXU)
+    except OSError:
+        pass
+
+
 def build_gate(ctx, *, data_dir=None, transport=None, get_secret_fn=None,
                version: str = VERSION, now=None) -> Gate:
     settings = Settings.from_ctx(ctx)
     directory = Path(data_dir) if data_dir is not None else _default_data_dir()
-    directory.mkdir(parents=True, exist_ok=True)
+    _private_directory(directory)
 
     def redact(text: str) -> str:
-        try:
-            return ctx.redact_text(text, force=True)
-        except Exception:
-            return text
+        # No fallback to the original text: the gate refuses the call when this raises,
+        # because sending an unredacted state is worse than sending nothing.
+        return ctx.redact_text(text, force=True)
 
     breaker_kwargs = {"failures": settings.breaker_failures, "cooldown_s": settings.breaker_cooldown_s}
     gate_kwargs = {}

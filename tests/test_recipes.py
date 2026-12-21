@@ -20,9 +20,13 @@ def test_registry_lists_the_recipes():
     assert get("approval") is APPROVAL and get("nope") is None
 
 
-def test_approval_benign_is_approved_by_default():
+def test_approval_benign_is_escalated_by_default():
+    # An approval nobody could judge is not a yes: the fallback is a human look.
     out = APPROVAL.conclude(approval(harm=0.2))
-    assert out.verdict == "APPROVE" and out.rule == "default"
+    assert out.verdict == "ESCALATE" and out.rule == "default"
+    # ...but a benign reading with an explicit policy cover is approved by its rule.
+    covered = APPROVAL.conclude(approval(harm=0.2, policy=0.9))
+    assert covered.verdict == "APPROVE" and covered.rule == "policy_cover"
 
 
 def test_approval_exfiltration_is_denied():

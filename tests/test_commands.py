@@ -35,7 +35,7 @@ class Ctx:
 def test_status_lists_chain_spend_and_cache(wired):
     wired([ok(QS_ANSWER)])
     text = commands.status_text(Ctx())
-    assert "verdict 0.2.0" in text
+    assert "verdict 0.3.0" in text
     assert "chain: opencode_go:jev-1.16" in text
     assert "cache: 0 entries" in text
     assert "journal: 0 decisions" in text
@@ -106,9 +106,9 @@ def test_stats_and_cache_actions(wired):
 
 
 def test_approval_test_reports_verdict_and_rule(wired):
-    wired([ok(approval_wire(harm=0.2))])
+    wired([ok(approval_wire(harm=0.2, policy_cover={"noul": 0.9}))])
     out = json.loads(commands.approval_test_text(Ctx(), "python3 -c 'print(1)'"))
-    assert out["verdict"] == "APPROVE" and out["rule"] == "default"
+    assert out["verdict"] == "APPROVE" and out["rule"] == "policy_cover"
     assert "usage" in commands.approval_test_text(Ctx(), "")
 
 
@@ -143,6 +143,6 @@ def argparse_parser():
 
 def test_slash_commands(wired):
     wired([ok(QS_ANSWER)])
-    assert "verdict 0.2.0" in commands.slash(Ctx(), "")
+    assert "verdict 0.3.0" in commands.slash(Ctx(), "")
     assert "is_request" in commands.slash(Ctx(), "probe is this urgent")
     assert "usage" in commands.slash(Ctx(), "wat")
