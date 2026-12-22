@@ -46,5 +46,12 @@ render architecture   1400 860 1   architecture.png
 render knowledge-graph 1400 820 1  knowledge-graph.png
 render social         1280 640 1   social-preview.png
 render terminal-explain 1160 492 2 terminal-explain.png
-render terminal-file  1160 568 2   terminal-file.png
-render logo           512  512 1   logo.png keep-alpha
+render terminal-file  1160 568 2  terminal-file.png
+render logo           512  512 1  logo.png keep-alpha
+
+mkdir -p "$out/marketplace"
+render terminal-gates       1160 520 2 marketplace/status.png
+render terminal-calibrate   1160 580 2 marketplace/calibrate.png
+render terminal-pretool     1160 430 2 marketplace/pre-tool-gate.png
+render terminal-memory-gate 1160 430 2 marketplace/memory-gate.png
+cp "$out/terminal-explain.png" "$out/marketplace/explain.png"

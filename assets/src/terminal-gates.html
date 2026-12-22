@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1160px; height: 520px; overflow: hidden; font-family: 'JetBrains Mono'; }
+  .stage { position: relative; width: 1160px; height: 520px; padding: 24px;
+    background:
+      radial-gradient(700px 360px at 12% 0%, rgba(52,211,153,.16), transparent 60%),
+      radial-gradient(700px 360px at 92% 100%, rgba(124,58,237,.20), transparent 60%),
+      linear-gradient(140deg, #05070f, #080c1c 55%, #0b0f26);
+  }
+  .win { position: relative; height: 472px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(170deg, #0c1226, #070b18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .bar { height: 46px; display: flex; align-items: center; padding: 0 18px; position: relative;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .dots { display: flex; gap: 8px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #FF5F57; }
+  .dots i:nth-child(2) { background: #FEBC2E; }
+  .dots i:nth-child(3) { background: #28C840; }
+  .title { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6B7A96; }
+  .body { padding: 18px 26px; font-size: 13.6px; line-height: 1.68; color: #C7D2E5; }
+  .ln { white-space: pre; overflow: hidden; }
+  .p { color: #34D399; }
+  .cmd { color: #FFFFFF; }
+  .dim { color: #6B7A96; }
+  .k { color: #A5B4FC; }
+  .c { color: #67E8F9; }
+  .g { color: #34D399; }
+  .r { color: #F87171; font-weight: 600; text-shadow: 0 0 18px rgba(248,113,113,.45); }
+  .a { color: #FBBF24; }
+  .w { color: #E8ECF8; }
+  .m { color: #7E8CA8; }
+  .b { color: #60A5FA; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="title">hermes — verdict status</div></div>
+    <div class="body">
+      <div class="ln"><span class="p">$</span> <span class="cmd">hermes verdict status</span></div>
+      <div class="ln"><span class="dim">verdict</span> <span class="k">0.8.8</span>   <span class="dim">chain</span> <span class="c">ollama:laya</span> -&gt; <span class="c">opencode_go:jev-1.16</span></div>
+      <div class="ln"><span class="dim">spend:</span> hour <span class="g">$0.0004</span>  today <span class="g">$0.0031</span>  month <span class="g">$0.0210</span>  total <span class="g">$0.0480</span></div>
+      <div class="ln"><span class="dim">caps:</span> hour off  &lt;day $0.50&gt;  month off  &lt;total $5.00&gt;  per-call $0.05</div>
+      <div class="ln"><span class="dim">journal:</span> 184 decisions, 42 cached, $0.0031</div>
+      <div class="ln"><span class="dim">gates:</span> <span class="g">pre-tool=enforce</span>  <span class="g">memory=block</span>  <span class="g">verify=enforce</span>  <span class="g">grounding=mark</span>  <span class="a">post-tool=hint</span>  <span class="a">inbound=shadow</span></div>
+      <div class="ln"><span class="dim">activity (24h):</span> 184 decisions, $0.0031, 42 cached</div>
+      <div class="ln"><span class="dim">fired (24h):</span> tool_gate <span class="b">14</span> (<span class="r">BLOCK 3</span> <span class="a">ESCALATE 2</span> ALLOW 9), memory_gate 6 (<span class="r">BLOCK 2</span> STORE 4), verify_gate 5 (CONTINUE 2 FINISH 3)</div>
+      <div class="ln"><span class="dim">            </span> grounding 3 (<span class="a">FLAG 1</span> OK 2), approval 8 (APPROVE 4 <span class="a">ESCALATE 4</span>)</div>
+      <div class="ln"><span class="dim">accuracy:</span> 24h 9/12 upheld (75.0%)  all-time 38/51 upheld (74.5%)</div>
+      <div class="ln"><span class="dim">self-improve:</span> apply  active overrides 1  runs 7  last applied</div>
+      <div class="ln"><span class="dim">last:</span> approval APPROVE (policy_cover) id=d-8f21c3a0</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

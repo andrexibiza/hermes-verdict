@@ -1,0 +1,108 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'Inter'; src: url('fonts/Inter.ttf') format('truetype'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1160px; height: 580px; overflow: hidden; font-family: 'JetBrains Mono'; }
+  .stage { width: 1160px; height: 580px; padding: 24px;
+    background:
+      radial-gradient(700px 360px at 12% 0%, rgba(52,211,153,.16), transparent 60%),
+      radial-gradient(700px 360px at 92% 100%, rgba(124,58,237,.20), transparent 60%),
+      linear-gradient(140deg, #05070f, #080c1c 55%, #0b0f26);
+  }
+  .win { position: relative; height: 532px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(170deg, #0c1226, #070b18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .bar { height: 46px; display: flex; align-items: center; padding: 0 18px; position: relative;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .dots { display: flex; gap: 8px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #FF5F57; }
+  .dots i:nth-child(2) { background: #FEBC2E; }
+  .dots i:nth-child(3) { background: #28C840; }
+  .title { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6B7A96; }
+  .cols { display: flex; height: 486px; }
+  .left { width: 610px; padding: 18px 24px; font-size: 12.8px; line-height: 1.64; color: #C7D2E5; border-right: 1px solid rgba(255,255,255,.08); }
+  .right { flex: 1; padding: 18px 20px; }
+  .ln { white-space: pre; overflow: hidden; }
+  .p { color: #34D399; } .cmd { color: #FFFFFF; } .dim { color: #6B7A96; }
+  .k { color: #A5B4FC; } .c { color: #67E8F9; } .g { color: #34D399; }
+  .a { color: #FBBF24; } .w { color: #E8ECF8; } .m { color: #8B9AB8; }
+  .chart-title { color: #E8ECF8; font-family: 'Inter'; font-size: 15px; font-weight: 600; }
+  .chart-sub { color: #8B9AB8; font-family: 'Inter'; font-size: 11px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="title">hermes — verdict calibrate --svg cal.svg</div></div>
+    <div class="cols">
+      <div class="left">
+        <div class="ln"><span class="p">$</span> <span class="cmd">hermes verdict calibrate --svg cal.svg</span></div>
+        <div class="ln"><span class="dim">graded decisions:</span> 51   <span class="dim">graded answers:</span> 33</div>
+        <div class="ln"><span class="dim">brier:</span> <span class="g">0.118</span>   <span class="dim">uphold rate:</span> <span class="g">0.745</span></div>
+        <div class="ln"><span class="k">per recipe</span></div>
+        <div class="ln">  approval    17/26 upheld   brier <span class="g">0.118</span></div>
+        <div class="ln">  tool_gate   21/25 upheld   brier 0.091</div>
+        <div class="ln"><span class="k">reliability bins (approval)</span></div>
+        <div class="ln">  <span class="dim">bin</span>      <span class="dim">n</span>   <span class="dim">pred</span>   <span class="dim">observed</span></div>
+        <div class="ln">  0.3-0.4   3   0.35   0.33</div>
+        <div class="ln">  0.4-0.5   5   0.45   0.40</div>
+        <div class="ln">  0.5-0.6   4   0.55   0.50</div>
+        <div class="ln">  0.7-0.8   9   0.75   0.78</div>
+        <div class="ln">  0.9-1.0  12   0.95   0.97</div>
+        <div class="ln"><span class="k">suggestions</span></div>
+        <div class="ln">  - credential_access is slightly under-confident</div>
+        <div class="ln">  - policy_cover separates covered and vague commands</div>
+        <div class="ln"><span class="g">wrote reliability diagram: cal.svg</span></div>
+      </div>
+      <div class="right">
+        <div class="chart-title">Reliability — predicted vs observed</div>
+        <div class="chart-sub">n = 33 graded answers · Brier 0.118</div>
+        <svg width="480" height="410" viewBox="0 0 480 410" style="margin-top:12px">
+          <defs>
+            <linearGradient id="grid" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1E293B"/><stop offset="1" stop-color="#0F172A"/>
+            </linearGradient>
+          </defs>
+          <rect x="58" y="18" width="380" height="330" fill="#0A1022" stroke="#1E293B"/>
+          <g stroke="#1E293B" stroke-width="1">
+            <line x1="58" y1="84" x2="438" y2="84"/><line x1="58" y1="150" x2="438" y2="150"/>
+            <line x1="58" y1="216" x2="438" y2="216"/><line x1="58" y1="282" x2="438" y2="282"/>
+            <line x1="134" y1="18" x2="134" y2="348"/><line x1="210" y1="18" x2="210" y2="348"/>
+            <line x1="286" y1="18" x2="286" y2="348"/><line x1="362" y1="18" x2="362" y2="348"/>
+          </g>
+          <line x1="58" y1="348" x2="438" y2="18" stroke="#64748B" stroke-width="1.5" stroke-dasharray="6 6"/>
+          <g fill="#34D399" fill-opacity="0.25" stroke="#34D399" stroke-width="1.6">
+            <circle cx="191" cy="239" r="12"/><circle cx="229" cy="216" r="14"/>
+            <circle cx="267" cy="183" r="13"/><circle cx="343" cy="91" r="18"/>
+            <circle cx="419" cy="28" r="21"/>
+          </g>
+          <g fill="#A7F3D0" font-family="JetBrains Mono" font-size="10" text-anchor="middle">
+            <text x="191" y="223">n=3</text><text x="229" y="197">n=5</text>
+            <text x="267" y="164">n=4</text><text x="343" y="66">n=9</text>
+            <text x="419" y="2">n=12</text>
+          </g>
+          <g fill="#64748B" font-family="JetBrains Mono" font-size="10" text-anchor="middle">
+            <text x="58" y="366">0.0</text><text x="134" y="366">0.2</text>
+            <text x="210" y="366">0.4</text><text x="286" y="366">0.6</text>
+            <text x="362" y="366">0.8</text><text x="438" y="366">1.0</text>
+          </g>
+          <g fill="#64748B" font-family="JetBrains Mono" font-size="10" text-anchor="end">
+            <text x="48" y="352">0.0</text><text x="48" y="286">0.2</text>
+            <text x="48" y="220">0.4</text><text x="48" y="154">0.6</text>
+            <text x="48" y="88">0.8</text><text x="48" y="22">1.0</text>
+          </g>
+          <text x="248" y="392" fill="#94A3B8" font-family="Inter" font-size="11" text-anchor="middle">mean predicted probability</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

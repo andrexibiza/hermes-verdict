@@ -1,0 +1,15 @@
+{
+  "new": {
+    "subject": "Axl Ibiza",
+    "predicate": "lives_in",
+    "object": "Chicago",
+    "source": "Recent profile update"
+  },
+  "existing": {
+    "subject": "Axl Ibiza",
+    "predicate": "lives_in",
+    "object": "Waukesha",
+    "source": "Older profile"
+  },
+  "source": "The latest profile lists Chicago as the preferred base."
+}

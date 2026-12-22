@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-441%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-452%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -204,6 +204,42 @@ a `deep` turn to `model_route_deep`, and a `standard` turn keeps the configured 
 serves both effort and model routing. Only models in `model_route_models` are rerouted. If the
 decision cannot be made the request fails closed to `model_route_deep`; without a deep model
 configured, routing cannot engage at all — there would be no conservative target to fail to.
+
+### Local-first routing and disagreement checks
+
+Two opt-in routing behaviors sit in the gate; both are off by default and budgets apply to
+every route a call actually reaches.
+
+```bash
+# try a local/free model first (the chain already has both routes)
+hermes config set plugins.entries.verdict.settings.provider "opencode_go,ollama"
+hermes config set plugins.entries.verdict.settings.local_first true
+hermes config set plugins.entries.verdict.settings.local_first_min_confidence 0.7
+hermes config set plugins.entries.verdict.settings.local_first_max_latency_ms 1500
+
+# optional second opinion on high-stakes recipes
+hermes config set plugins.entries.verdict.settings.disagreement_mode shadow   # or enforce
+hermes config set plugins.entries.verdict.settings.disagreement_recipes '["approval","tool_gate","memory_gate"]'
+```
+
+**Local/free first.** With `local_first: true`, loopback or zero-price routes are moved
+ahead of paid routes while preserving order within each group. A preferred answer is accepted
+unless there is a paid route later and it either has confidence below
+`local_first_min_confidence` (explicit confidence, noul certainty `max(p, 1-p)`, or choice
+spread) or took longer than `local_first_max_latency_ms`; then the gate records a
+`low_confidence`/`slow_response` attempt and tries the next route. A lone preferred route is
+always accepted. Confidence and latency thresholds are per call; the circuit breaker still
+tracks transport errors.
+
+**Disagreement checks.** With `disagreement_mode: shadow` or `enforce`, a recipe named in
+`disagreement_recipes` gets a second, different route asked the same brief after the primary
+answer. `shadow` records `agree`/`disagreement`/`disagreement_unavailable` in the decision's
+`attempts` and keeps the primary verdict; `enforce` returns the recipe's fail-closed action on
+disagreement (approval → `ESCALATE`, tool/memory gate → `BLOCK`, completion → `CONTINUE`,
+grounding → `FLAG`, inbound triage → `RESPOND`, post-tool → `flag`). A failed or missing
+second route also fails closed in `enforce`; `off` makes no extra call. Disagreement checks
+bypass the decision cache for those recipes because both answers must be fresh, and every
+route call is budgeted and settled (the decision's `usd` includes both).
 
 ### Pre-tool gate
 
@@ -510,8 +546,9 @@ recipes:
 ```
 
 Validate the file with `hermes verdict recipes --validate`; it prints `recipes ok: 17 built-in,
-N user (path)` or the exact schema error. Worked examples — including a custom KG entity
-resolution recipe and a custom post-tool check — live in [`examples/`](examples/).
+N user (path)` or the exact schema error. Worked examples — custom KG entity resolution,
+post-tool, memory, completion, grounding and KG fact recipes, with state templates for every
+built-in newer recipe — live in [`examples/`](examples/).
 
 ## Calibration and feedback
 
@@ -698,18 +735,23 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `self_improve_min_graded` | `5` | human-resolved decisions with a choice needed before a first automatic change |
 | `self_improve_min_new` | `5` | new graded decisions for that recipe required between automatic changes (and after a rollback) |
 | `self_improve_max_step` | `0.1` | largest automatic threshold move in threshold units (score questions 2.5x; `0` disables changes) |
+| `local_first` | `false` | prefer loopback/free routes first, falling through on low confidence or high latency |
+| `local_first_min_confidence` | `0.7` | minimum confidence for a local/free answer to win (`0` accepts any) |
+| `local_first_max_latency_ms` | `1500` | maximum local/free latency before falling through (`0` disables latency fallback) |
+| `disagreement_mode` | `off` | optional second-route opinion on high-stakes recipes (`off` / `shadow` / `enforce`) |
+| `disagreement_recipes` | `[approval, tool_gate, memory_gate]` | recipes checked for disagreement |
 
 ## Privacy and cost
 
 Every call sends `state` — after Hermes's own redactor, applied inside the gate for every integration — to the configured provider. The approval path sends a redacted, optionally truncated command plus the operator policy. The journal (`plugin-data/verdict/journal.sqlite`, mode 0600) stores answers, verdict, rule, trace, the policy context, a non-reversible hash of the state, cost and latency — never the state itself. `log_payloads: true` additionally writes each redacted request (state, questions, answers) to `payloads.jsonl` (0600). Budgets are enforced with SQLite holds (`plugin-data/verdict/purse.sqlite`); the decision cache lives in `cache.sqlite`; the breaker's counts and trial lease live in `breaker.leases.sqlite`. Every SQLite database — and its `-wal`/`-shm` sidecars — is created 0600 before SQLite opens it. Output tokens are free on decision endpoints; a typical approval call costs a few thousandths of a cent.
 
-The grounding check buffers this turn's tool results in memory (bounded, expiring) to compare a reply against them; nothing from that buffer is written to disk. The self-improvement store (`plugin-data/verdict/learned.sqlite`, 0600 with 0600 WAL sidecars) holds active threshold overrides, per-recipe change state and cycle reports (calibration counts, tuning counts, applied/reverted thresholds) — never a state or a command.
+The grounding check buffers this turn's tool results in memory (bounded, expiring) to compare a reply against them; nothing from that buffer is written to disk. The self-improvement store (`plugin-data/verdict/learned.sqlite`, 0600 with 0600 WAL sidecars) holds active threshold overrides, per-recipe change state and cycle reports (calibration counts, tuning counts, applied/reverted thresholds) — never a state or a command. When `local_first` falls through or a disagreement check asks a second route, each request is reserved and settled against the same caps; `usd` on the decision includes all routes tried.
 
 ## Development
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 441 tests, no network in tests
+.venv/bin/python -m pytest -q          # 452 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
@@ -717,6 +759,9 @@ hermes plugins doctor . --ci           # OK: discovery, manifest, import, regist
 Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you run `hermes plugins validate` (it scans the tree). A GitHub Actions workflow (pytest on 3.11–3.14, then `plugins validate` and `doctor --ci` against the targeted Hermes release) is prepared on the `ci/workflow` branch; publishing it needs a token with the `workflow` scope.
 
 Graphics are rendered from the HTML sources in `assets/src/` (`CHROME=/path/to/chrome assets/src/render.sh`).
+Micro-benchmarks and real-model evaluation numbers are in [`BENCHMARKS.md`](BENCHMARKS.md)
+(`python3 scripts/benchmark.py`). Marketplace screenshots (explain, calibrate `--svg`, status,
+pre-tool and memory gates) live in [`assets/marketplace/`](assets/marketplace/).
 
 Releases are tagged (`v0.8.0`) with notes from the changelog; a marketplace catalog entry pinned to the release commit is prepared in [`catalog/verdict.yaml`](catalog/verdict.yaml).
 

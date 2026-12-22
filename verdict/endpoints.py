@@ -10,7 +10,6 @@ import re
 from dataclasses import dataclass
 from typing import Mapping
 from urllib.parse import urlsplit
-
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -121,6 +120,7 @@ class Route:
     limits: Limits | None
     key_optional: bool
     wire: str = "systemone"
+    local: bool = False
 
 
 def parse_chain(spec: str, default_model: str = "") -> list[tuple[str, str]]:
@@ -169,5 +169,6 @@ def resolve_chain(spec: str, *, model: str = "", base_url: str = "",
             raise ValueError(f"no price known for {name}/{mdl}; set usd_per_mtok in the plugin settings")
         routes.append(Route(name=name, url=url, model=mdl, key_env=endpoint.key_env,
                             price_per_token=float(rate) / 1_000_000, limits=endpoint.limits,
-                            key_optional=endpoint.key_optional, wire=endpoint.wire))
+                            key_optional=endpoint.key_optional, wire=endpoint.wire,
+                            local=(name == "ollama" or (urlsplit(url).hostname or "").lower() in _LOOPBACK)))
     return routes

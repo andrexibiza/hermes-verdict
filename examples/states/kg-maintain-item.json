@@ -1,0 +1,12 @@
+{
+  "item": {
+    "subject": "Axl Ibiza",
+    "predicate": "contributed_to",
+    "object": "hermes-verdict"
+  },
+  "usage": {
+    "projects": ["hermes-verdict"],
+    "references": 4,
+    "last_seen": "2026-12-22"
+  }
+}

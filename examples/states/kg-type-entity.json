@@ -1,0 +1,12 @@
+{
+  "kind": "entity",
+  "types": {
+    "Plugin": "A software extension or package",
+    "Person": "A human individual",
+    "Organization": "A company, team or institution"
+  },
+  "item": {
+    "name": "hermes-verdict",
+    "description": "A Hermes plugin that asks decision models typed questions"
+  }
+}

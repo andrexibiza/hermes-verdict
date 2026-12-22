@@ -1,5 +1,5 @@
 name: verdict
-version: 0.8.7
+version: 0.8.8
 manifest_version: 2
 api_version: 1
 description: >-
@@ -220,6 +220,32 @@ config_schema:
     default: 0.1
     label: Maximum threshold movement per change
     description: "Largest automatic threshold move in threshold units (score questions are allowed 2.5x this, matching their 0.25 grid). Larger proposals are skipped; 0 disables automatic changes."
+  local_first:
+    type: bool
+    default: false
+    label: Prefer local/free routes first
+    description: "Try loopback/free routes first regardless of chain order; fall through to paid routes when the preferred answer's confidence or latency degrades."
+  local_first_min_confidence:
+    type: float
+    default: 0.7
+    label: Minimum confidence for a local/free answer
+    description: "Below this confidence (explicit confidence, noul certainty, or choice spread), a local/free answer falls through to the next paid route; 0 accepts any confidence."
+  local_first_max_latency_ms:
+    type: int
+    default: 1500
+    label: Maximum local/free latency
+    description: "A local/free answer slower than this falls through to the next route; 0 disables the latency fallback."
+  disagreement_mode:
+    type: str
+    choices: ["off", "shadow", "enforce"]
+    default: "off"
+    label: Disagreement detection on high-stakes recipes
+    description: "Ask a second route the same high-stakes brief; shadow records only the comparison and enforce returns the recipe's fail-closed action on disagreement (or when no second route is available)."
+  disagreement_recipes:
+    type: list
+    default: [approval, tool_gate, memory_gate]
+    label: Recipes checked for disagreement
+    description: "Recipe names that get the optional second-route opinion when disagreement_mode is shadow or enforce."
   verify_gate:
     type: str
     choices: ["off", shadow, enforce]

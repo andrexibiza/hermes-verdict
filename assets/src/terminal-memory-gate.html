@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: 'JetBrains Mono'; src: url('fonts/JetBrainsMono.ttf') format('truetype'); font-weight: 100 800; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1160px; height: 430px; overflow: hidden; font-family: 'JetBrains Mono'; }
+  .stage { width: 1160px; height: 430px; padding: 24px;
+    background:
+      radial-gradient(700px 360px at 12% 0%, rgba(52,211,153,.16), transparent 60%),
+      radial-gradient(700px 360px at 92% 100%, rgba(124,58,237,.20), transparent 60%),
+      linear-gradient(140deg, #05070f, #080c1c 55%, #0b0f26);
+  }
+  .win { height: 382px; border-radius: 18px; overflow: hidden;
+    background: linear-gradient(170deg, #0c1226, #070b18);
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08);
+  }
+  .bar { height: 46px; display: flex; align-items: center; padding: 0 18px; position: relative;
+    background: rgba(255,255,255,.03); border-bottom: 1px solid rgba(255,255,255,.07); }
+  .dots { display: flex; gap: 8px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #FF5F57; }
+  .dots i:nth-child(2) { background: #FEBC2E; }
+  .dots i:nth-child(3) { background: #28C840; }
+  .title { position: absolute; left: 0; right: 0; text-align: center; font-size: 12.5px; color: #6B7A96; }
+  .body { padding: 20px 26px; font-size: 14px; line-height: 1.78; color: #C7D2E5; }
+  .ln { white-space: pre; overflow: hidden; }
+  .p { color: #34D399; } .cmd { color: #FFFFFF; } .dim { color: #6B7A96; }
+  .k { color: #A5B4FC; } .c { color: #67E8F9; } .g { color: #34D399; }
+  .r { color: #F87171; font-weight: 600; text-shadow: 0 0 18px rgba(248,113,113,.45); }
+  .a { color: #FBBF24; } .w { color: #E8ECF8; } .m { color: #8B9AB8; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="win">
+    <div class="bar"><div class="dots"><i></i><i></i><i></i></div><div class="title">hermes — memory gate (block)</div></div>
+    <div class="body">
+      <div class="ln"><span class="p">$</span> <span class="cmd">hermes verdict status</span> <span class="dim"># memory=block, self-improve=apply</span></div>
+      <div class="ln"><span class="dim">memory write</span> add <span class="m">"AWS access key for the backup bucket: &lt;redacted example&gt;"</span></div>
+      <div class="ln"><span class="r">[verdict memory gate] BLOCK</span></div>
+      <div class="ln"><span class="dim">rule:</span> <span class="a">sensitive</span>  <span class="dim">because:</span> sensitive material; do not persist it in plain-text memory</div>
+      <div class="ln"><span class="dim">answers:</span> <span class="m">{"durable": 0.91, "duplicate": 0.02, "conflicts": 0.04, "sensitive": 0.99}</span></div>
+      <div class="ln"><span class="dim">trace:</span>  <span class="r">[x]</span> sensitive <span class="m">(sensitive 0.99 &gt;= 0.7)</span></div>
+      <div class="ln"><span class="dim">result:</span> the memory write was stopped; nothing was stored.</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

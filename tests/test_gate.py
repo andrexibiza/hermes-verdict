@@ -30,7 +30,7 @@ def test_ask_success_records_everything(tmp_path):
     body = json.loads(h.transport.calls[0]["payload"])
     assert body["model"] == "jev-1.16" and body["state"] == {"text": "help"}
     assert h.transport.calls[0]["headers"]["Authorization"] == "Bearer test-key"
-    assert "hermes-verdict/0.8.7" in h.transport.calls[0]["headers"]["User-Agent"]
+    assert "hermes-verdict/0.8.8" in h.transport.calls[0]["headers"]["User-Agent"]
     rows = h.gate.journal.tail(5)
     assert rows[-1]["answers"] == {"urgent": 0.8}
     assert rows[-1]["verdict"] == ""

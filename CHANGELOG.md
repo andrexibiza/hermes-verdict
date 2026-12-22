@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.8.8 — 2026-12-22
+
+The remaining activation, routing, examples and distribution opportunities.
+
+- **Local/free-first routing.** `local_first: true` moves loopback or zero-price routes ahead
+  of paid routes in the chain. A preferred answer falls through to the next route when its
+  confidence is below `local_first_min_confidence` (explicit confidence, noul certainty, or
+  choice spread) or its latency exceeds `local_first_max_latency_ms`; attempts record
+  `low_confidence` / `slow_response` with the measured value. A lone preferred route is
+  always accepted; defaults keep routing off.
+- **Optional high-stakes disagreement checks.** `disagreement_mode: off|shadow|enforce` with
+  `disagreement_recipes` (default `approval`, `tool_gate`, `memory_gate`) asks a second,
+  different route the same brief. `shadow` records `agree`/`disagreement`/
+  `disagreement_unavailable` in the decision's attempts; `enforce` returns the recipe's
+  fail-closed action on disagreement or a missing/failed second route (`approval → ESCALATE`,
+  `tool_gate`/`memory_gate` → `BLOCK`, completion → `CONTINUE`, grounding → `FLAG`, inbound
+  triage → `RESPOND`, post-tool → `flag`). Checks bypass the decision cache for those recipes,
+  and the decision's `usd` includes both routes; `off` makes no extra call.
+- **Worked examples for the newer recipes.** `examples/recipes.yaml` adds custom policies
+  `memory_write_review`, `completion_review`, `grounding_review` and `kg_fact_review`, with
+  state templates for built-in `memory_gate`, `done_check`, `grounding` and every KG recipe
+  (`kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`); `examples/README.md`
+  documents simulation and live commands.
+- **Benchmarks and marketplace gallery.** `scripts/benchmark.py` measures policy replay and
+  gate/cache pipeline throughput with a fake in-process transport; `BENCHMARKS.md` records the
+  sample numbers and the real-model eval notes. New marketplace screenshots in
+  `assets/marketplace/` cover `explain`, `calibrate --svg`, `status` (gates fired, spend,
+  accuracy), pre-tool gate and memory gate; HTML sources and `assets/src/render.sh` reproduce
+  them.
+
 ## 0.8.7 — 2026-12-22
 
 Activation friction, observability and outcome capture.

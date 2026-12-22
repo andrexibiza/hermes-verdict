@@ -23,6 +23,10 @@ DEFAULTS = {
     "approval_outcomes": True,
     "self_improve": "apply", "self_improve_min_graded": 5, "self_improve_min_new": 5,
     "self_improve_max_step": 0.1,
+    "local_first": False, "local_first_min_confidence": 0.7,
+    "local_first_max_latency_ms": 1500,
+    "disagreement_mode": "off",
+    "disagreement_recipes": ("approval", "tool_gate", "memory_gate"),
     "verify_gate": "off", "verify_gate_chars": 6000,
     "inbound_triage": "off", "inbound_triage_chars": 2000,
     "grounding": "off", "grounding_chars": 6000, "grounding_result_chars": 1500,
@@ -41,6 +45,7 @@ MODES = {
     "verify_gate": (("off", "shadow", "enforce"), "enforce"),
     "inbound_triage": (("off", "shadow", "enforce"), "enforce"),
     "grounding": (("off", "shadow", "mark"), "mark"),
+    "disagreement_mode": (("off", "shadow", "enforce"), "enforce"),
 }
 
 
@@ -164,6 +169,11 @@ class Settings:
     self_improve_min_graded: int
     self_improve_min_new: int
     self_improve_max_step: float
+    local_first: bool
+    local_first_min_confidence: float
+    local_first_max_latency_ms: int
+    disagreement_mode: str
+    disagreement_recipes: tuple
     verify_gate: str
     verify_gate_chars: int
     inbound_triage: str
@@ -189,6 +199,7 @@ class Settings:
         review = _mode(mapping, "posttool_review")
         memory = _mode(mapping, "memory_gate")
         verify = _mode(mapping, "verify_gate")
+        disagreement = _mode(mapping, "disagreement_mode")
         triage = _mode(mapping, "inbound_triage")
         grounding = _mode(mapping, "grounding")
         # "model" is a reserved plugin-settings root (ctx.get_config("model") raises), so the
@@ -238,6 +249,15 @@ class Settings:
                                              DEFAULTS["self_improve_min_new"])),
             self_improve_max_step=max(0.0, _float(mapping.get("self_improve_max_step"),
                                                    DEFAULTS["self_improve_max_step"])),
+            local_first=_bool(mapping.get("local_first"), False),
+            local_first_min_confidence=min(1.0, max(0.0, _float(
+                mapping.get("local_first_min_confidence"),
+                DEFAULTS["local_first_min_confidence"]))),
+            local_first_max_latency_ms=max(0, _int(mapping.get("local_first_max_latency_ms"),
+                                                   DEFAULTS["local_first_max_latency_ms"])),
+            disagreement_mode=disagreement,
+            disagreement_recipes=_tuple(mapping.get("disagreement_recipes"),
+                                        DEFAULTS["disagreement_recipes"]),
             verify_gate=verify,
             verify_gate_chars=_int(mapping.get("verify_gate_chars"), DEFAULTS["verify_gate_chars"]),
             inbound_triage=triage,

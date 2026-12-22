@@ -146,7 +146,9 @@ def test_shipped_examples_load_and_validate():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
     loaded = load_user_recipes(root / "examples" / "recipes.yaml")
-    assert set(loaded) == {"refund_triage", "kg_entity_resolution", "tool_output_check"}
+    assert set(loaded) == {"refund_triage", "kg_entity_resolution", "tool_output_check",
+                           "memory_write_review", "completion_review", "grounding_review",
+                           "kg_fact_review"}
     for recipe in loaded.values():
         assert recipe.policy is not None and recipe.questions
     resolution = loaded["kg_entity_resolution"]

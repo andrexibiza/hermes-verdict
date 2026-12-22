@@ -1,0 +1,9 @@
+{
+  "claim": {
+    "subject": "Axl Ibiza",
+    "predicate": "contributed_to",
+    "object": "hermes-verdict"
+  },
+  "source": "The repository README credits Axl Ibiza as a contributor to hermes-verdict.",
+  "existing": []
+}

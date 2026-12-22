@@ -43,6 +43,10 @@ def _gates_summary(settings: Settings) -> str:
         gates.append("skill-router=on")
     if settings.model_route_enabled:
         gates.append("model-route=on")
+    if settings.local_first:
+        gates.append("local-first=on")
+    if settings.disagreement_mode != "off":
+        gates.append(f"disagreement={settings.disagreement_mode}")
     return "gates: " + "  ".join(gates)
 
 

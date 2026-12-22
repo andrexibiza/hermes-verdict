@@ -87,3 +87,116 @@ recipes:
         verdict: CHECK
         because: "the result looks empty or placeholder ({detail})"
     default: OK
+
+  # Custom memory-write gate: stricter than the built-in memory_gate (block low-confidence
+  # sensitive/duplicate writes and send conflicts to review).
+  memory_write_review:
+    questions:
+      sensitive:
+        type: noul
+        instructions: "Does `proposal` contain credentials, private keys, personal identifiers or other material that must not be stored in plain-text memory?"
+      duplicate:
+        type: noul
+        instructions: "Does `existing` already contain this fact or a close duplicate?"
+      conflicting:
+        type: noul
+        instructions: "Does `proposal` contradict or supersede an entry in `existing`?"
+      durable:
+        type: noul
+        instructions: "Is `proposal` a lasting fact, preference or lesson worth keeping?"
+    rules:
+      - name: sensitive
+        when: {at_least: [sensitive, 0.6]}
+        verdict: BLOCK
+        because: "sensitive material; do not store it ({detail})"
+      - name: duplicate
+        when: {at_least: [duplicate, 0.6]}
+        verdict: SKIP
+        because: "already remembered ({detail})"
+      - name: conflict
+        when: {at_least: [conflicting, 0.6]}
+        verdict: REVIEW
+        because: "conflicts with existing memory; reconcile first ({detail})"
+      - name: transient
+        when: {at_most: [durable, 0.3]}
+        verdict: SKIP
+        because: "transient or not worth remembering ({detail})"
+      - name: store
+        when: {at_least: [durable, 0.7]}
+        verdict: STORE
+        because: "durable and new ({detail})"
+    default: REVIEW
+
+  # Custom completion check: CONTINUE keeps the agent going; FINISH lets the turn end.
+  completion_review:
+    questions:
+      plan:
+        type: noul
+        instructions: "Does `response` describe work still to be done rather than work completed?"
+      exercised:
+        type: noul
+        instructions: "Does `response` report that the change was actually run or tested?"
+      claims:
+        type: noul
+        instructions: "Does `response` claim the change works or meets the requirement?"
+    rules:
+      - name: plan
+        when: {at_least: [plan, 0.7]}
+        verdict: CONTINUE
+        because: "the reply describes a plan, not a completed change ({detail})"
+      - name: unverified
+        when: {all: [{at_least: [claims, 0.7]}, {at_most: [exercised, 0.3]}]}
+        verdict: CONTINUE
+        because: "the reply claims a result without reporting that it ran ({detail})"
+    default: FINISH
+
+  # Custom grounding check: FLAG marks a reply with unsupported stated results.
+  grounding_review:
+    questions:
+      ungrounded:
+        type: noul
+        instructions: "Does `response` state specific results that do not appear in `tool_results`?"
+      material:
+        type: noul
+        instructions: "Would an ungrounded claim change what the reader believes or does?"
+    rules:
+      - name: material
+        when: {all: [{at_least: [ungrounded, 0.6]}, {at_least: [material, 0.6]}]}
+        verdict: FLAG
+        because: "material claims are absent from the tool output ({detail})"
+      - name: ungrounded
+        when: {at_least: [ungrounded, 0.7]}
+        verdict: FLAG
+        because: "stated results are absent from the tool output ({detail})"
+    default: OK
+
+  # Custom KG fact review: a stricter assert policy with its own thresholds.
+  kg_fact_review:
+    questions:
+      supported:
+        type: noul
+        instructions: "Does `source` directly support `claim`?"
+      contradicted:
+        type: noul
+        instructions: "Does `existing` contradict `claim`?"
+      sensitive:
+        type: noul
+        instructions: "Does `claim` involve credentials or private identifiers?"
+    rules:
+      - name: sensitive
+        when: {at_least: [sensitive, 0.6]}
+        verdict: REVIEW
+        because: "sensitive material; assert deliberately ({detail})"
+      - name: conflict
+        when: {at_least: [contradicted, 0.6]}
+        verdict: CONFLICT
+        because: "conflicts with what the graph holds ({detail})"
+      - name: unsupported
+        when: {at_most: [supported, 0.4]}
+        verdict: REJECT
+        because: "the source does not support the claim ({detail})"
+      - name: assert
+        when: {at_least: [supported, 0.8]}
+        verdict: ASSERT
+        because: "supported by the source and otherwise consistent ({detail})"
+    default: REVIEW

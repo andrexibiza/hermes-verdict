@@ -23,13 +23,15 @@ from typing import Any, Callable, Mapping, Protocol
 from .breaker import Breaker
 from .cache import DecisionCache
 from .endpoints import resolve_chain
-from .errors import (ReadingError, RouteError, SpecError, TransportError, UnsupportedBrief)
+from .errors import (BudgetError, ReadingError, RouteError, SpecError, TransportError,
+                     UnsupportedBrief)
 from .journal import Journal
 from .purse import Purse
 from .recipes import Recipe, all_recipes, get as get_recipe
 from .schema import Brief, Question, Reading
 from .settings import Settings
 from .transport import Response
+from . import routing
 from . import wire as wire_module
 
 
@@ -125,7 +127,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.7",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.8",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time, improver: Any = None):
         self.settings = settings
@@ -310,6 +312,167 @@ class Gate:
         except Exception as exc:  # the ledger must never mask the provider error
             logger.debug("verdict: could not settle unreadable response hold %s: %s", hold, exc)
 
+    def _disagreement_active(self, recipe_name: str) -> bool:
+        return routing.disagreement_enabled(self.settings, recipe_name)
+
+    def _secondary_reading(self, brief: Brief, routes, primary_route, attempts: list[dict], *,
+                           recipe_name: str, tag: str) -> dict:
+        """Ask one different route the same brief (for high-stakes disagreement checks)."""
+        settings = self.settings
+        used = {str(a.get("route")) for a in attempts if a.get("route")}
+        used.add(primary_route.name)
+        candidates = [route for route in routes
+                      if route.name not in used
+                      and not (self.breaker is not None and self.breaker.is_open(route.name))]
+        if not candidates:
+            return {"reading": None, "route": None, "usd": 0.0, "latency_ms": 0,
+                    "error": {"outcome": "no_second_route"}}
+        if routing.is_preferred(primary_route):
+            paid = [route for route in candidates if not routing.is_preferred(route)]
+            if paid:
+                candidates = paid + [route for route in candidates if routing.is_preferred(route)]
+        route = candidates[0]
+        try:
+            body = self._wire_bytes(brief, route.model, route.wire)
+            self._check_limits(brief, route, len(body))
+        except (SpecError, UnsupportedBrief) as exc:
+            return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                    "error": {"route": route.name, "outcome": "unsupported", "detail": str(exc)}}
+        tokens = max(1, len(body) // 4)
+        estimate = tokens * route.price_per_token
+        key = self._secret(route.key_env)
+        if not key and not route.key_optional:
+            return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                    "error": {"route": route.name, "outcome": "missing_key", "reason": route.key_env}}
+        try:
+            hold = self.purse.reserve(estimate, caps=self._caps(tag),
+                                      utc_offset_hours=settings.cap_utc_offset_hours,
+                                      now=self._now(), tag=tag)
+        except BudgetError as exc:
+            return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                    "error": {"route": route.name, "outcome": "budget", "detail": str(exc)}}
+        settled = False
+        billed_tokens = tokens
+        error_usd = 0.0
+        try:
+            headers = {"Content-Type": "application/json", "Accept": "application/json",
+                       "User-Agent": f"{USER_AGENT}/{self.version}"}
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+            try:
+                response = self.transport.post(route.url, body, headers)
+            except TransportError as exc:
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                        "error": {"route": route.name, "outcome": "network_error", "detail": str(exc)}}
+            if response.status != 200:
+                if self.breaker is not None and (response.status >= 500 or response.status in (401, 403, 429)):
+                    self.breaker.fail(route.name)
+                return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                        "error": {"route": route.name, "outcome": "http_error",
+                                  "status": response.status}}
+            if len(response.body) > MAX_RESPONSE_BYTES:
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                return {"reading": None, "route": route, "usd": 0.0, "latency_ms": 0,
+                        "error": {"route": route.name, "outcome": "oversized_response"}}
+            billed_tokens = max(1, len(response.body) // 4)
+            try:
+                data = json.loads(response.body)
+            except ValueError:
+                data = None
+            if isinstance(data, Mapping) and isinstance(data.get("usage"), Mapping):
+                billed_tokens = _usage_tokens(data["usage"].get("input_tokens") or billed_tokens,
+                                              billed_tokens)
+            try:
+                answers = wire_module.decode(brief, route.wire, data) if data is not None else None
+            except (ReadingError, SpecError) as exc:
+                answers = None
+                decode_error = str(exc)
+            else:
+                decode_error = ""
+            if answers is None:
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                error_usd = billed_tokens * route.price_per_token
+                self._pay_for_unreadable(hold, route=route, recipe=recipe_name, tokens=billed_tokens,
+                                         elapsed_ms=response.elapsed_ms, tag=tag)
+                settled = True
+                return {"reading": None, "route": route, "usd": error_usd, "latency_ms": 0,
+                        "error": {"route": route.name, "outcome": "malformed_response",
+                                  "detail": decode_error or "response has no answers object",
+                                  "billed_usd": round(error_usd, 8)}}
+            try:
+                reading = Reading.from_wire(brief, answers)
+            except ReadingError as exc:
+                if self.breaker is not None:
+                    self.breaker.fail(route.name)
+                error_usd = billed_tokens * route.price_per_token
+                self._pay_for_unreadable(hold, route=route, recipe=recipe_name, tokens=billed_tokens,
+                                         elapsed_ms=response.elapsed_ms, tag=tag)
+                settled = True
+                return {"reading": None, "route": route, "usd": error_usd, "latency_ms": 0,
+                        "error": {"route": route.name, "outcome": "malformed_answers",
+                                  "detail": str(exc), "billed_usd": round(error_usd, 8)}}
+            usage = data.get("usage") if isinstance(data, Mapping) else None
+            if not isinstance(usage, Mapping):
+                usage = {}
+            tokens_in = _usage_tokens(usage.get("input_tokens") or tokens, tokens)
+            tokens_out = _usage_tokens(usage.get("output_tokens") or 0, 0)
+            usd = tokens_in * route.price_per_token
+            model_used = str((data.get("model") if isinstance(data, Mapping) else None) or route.model)
+            latency = int(response.elapsed_ms)
+            self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
+                              usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
+                              latency_ms=latency, now=self._now(), tag=tag)
+            settled = True
+            if self.breaker is not None:
+                self.breaker.success(route.name)
+            return {"reading": reading, "route": route, "usd": usd, "latency_ms": latency,
+                    "tokens_in": tokens_in, "tokens_out": tokens_out, "error": None}
+        finally:
+            if not settled:
+                try:
+                    self.purse.release(hold)
+                except Exception as exc:
+                    logger.debug("verdict: could not release secondary hold %s: %s", hold, exc)
+
+    def _check_disagreement(self, brief: Brief, route, routes, attempts: list[dict],
+                            reading: Reading, outcome, recipe: Recipe | None, recipe_name: str,
+                            context: Mapping, *,
+                            tag: str) -> tuple[Any, float, list[dict]]:
+        if outcome is None or not self._disagreement_active(recipe_name):
+            return outcome, 0.0, []
+        mode = self.settings.disagreement_mode
+        secondary = self._secondary_reading(brief, routes, route, attempts,
+                                            recipe_name=recipe_name, tag=tag)
+        spent = float(secondary.get("usd") or 0.0)
+        if secondary.get("reading") is None:
+            cause = secondary.get("error") or {"outcome": "no_second_route"}
+            reason = str(cause.get("detail") or cause.get("reason") or cause.get("outcome") or "unavailable")
+            detail = {key: value for key, value in cause.items() if key != "outcome"}
+            detail["outcome"] = "disagreement_unavailable"
+            detail["cause"] = cause.get("outcome") or "no_second_route"
+            if mode == "enforce":
+                outcome = routing.disagreement_unavailable_outcome(
+                    recipe_name, outcome.verdict, reason)
+            return outcome, spent, [detail]
+        second_route = secondary["route"]
+        second_reading = secondary["reading"]
+        second_outcome = recipe.conclude(second_reading, context) if recipe is not None else None
+        second_verdict = second_outcome.verdict if second_outcome is not None else ""
+        primary_verdict = outcome.verdict
+        detail = {"route": second_route.name, "outcome": "agree", "verdict": second_verdict,
+                  "usd": round(spent, 8), "latency_ms": int(secondary.get("latency_ms") or 0)}
+        if second_verdict != primary_verdict:
+            detail["outcome"] = "disagreement"
+            detail["primary"] = primary_verdict
+            if mode == "enforce":
+                outcome = routing.disagreement_outcome(
+                    recipe_name, primary_verdict, second_verdict, route.name, second_route.name)
+        return outcome, spent, [detail]
+
     def _execute(self, brief: Brief, *, recipe: Recipe | None, context: Mapping, tag: str,
                  dry_run: bool, use_cache: bool, model: str) -> Decision:
         settings = self.settings
@@ -322,9 +485,12 @@ class Gate:
             raise UnsupportedBrief(
                 f"state is {state_chars} characters; max_state_chars is {settings.max_state_chars}")
         state_hash = self.state_hash(brief.state)
-        routes = resolve_chain(settings.provider, model=model or settings.model,
-                               base_url=settings.base_url, usd_per_mtok=settings.usd_per_mtok)
+        routes = routing.order_routes(
+            resolve_chain(settings.provider, model=model or settings.model,
+                          base_url=settings.base_url, usd_per_mtok=settings.usd_per_mtok),
+            local_first=settings.local_first)
         recipe_name = recipe.name if recipe is not None else "manual"
+        disagreement_active = self._disagreement_active(recipe_name)
 
         if dry_run:
             route = routes[0]
@@ -337,7 +503,8 @@ class Gate:
 
         ttl = settings.cache_ttl_s
         cache_key = self._cache_key(brief, recipe, routes)
-        if use_cache and ttl > 0:
+        cache_enabled = use_cache and ttl > 0 and not disagreement_active
+        if cache_enabled:
             hit = self.cache.get(cache_key, ttl, now=self._now())
             if hit and isinstance(hit.get("answers"), Mapping):
                 try:
@@ -358,7 +525,8 @@ class Gate:
 
         attempts: list[dict] = []
         last_error: TransportError | None = None
-        for route in routes:
+        spent_extra = 0.0
+        for index, route in enumerate(routes):
             if self.breaker is not None and self.breaker.is_open(route.name):
                 attempts.append({"route": route.name, "outcome": "skipped", "reason": "breaker open"})
                 continue
@@ -470,8 +638,29 @@ class Gate:
                 settled = True
                 if self.breaker is not None:
                     self.breaker.success(route.name)
+                fallback_reason = routing.local_fallback_reason(
+                    route, reading, latency, settings,
+                    has_alternative=index + 1 < len(routes))
+                if fallback_reason is not None:
+                    detail = {"route": route.name, "outcome": fallback_reason,
+                              "usd": round(usd, 8), "latency_ms": latency}
+                    if fallback_reason == "low_confidence":
+                        detail["confidence"] = round(routing.reading_confidence(reading), 4)
+                        detail["minimum"] = settings.local_first_min_confidence
+                    else:
+                        detail["maximum_ms"] = settings.local_first_max_latency_ms
+                    attempts.append(detail)
+                    spent_extra += usd
+                    continue
                 outcome = recipe.conclude(reading, context) if recipe is not None else None
-                if use_cache and ttl > 0:
+                if disagreement_active:
+                    outcome, extra_spent, extra_attempts = self._check_disagreement(
+                        brief, route, routes, attempts, reading, outcome, recipe, recipe_name,
+                        context, tag=tag)
+                    spent_extra += extra_spent
+                    attempts.extend(extra_attempts)
+                total_usd = usd + spent_extra
+                if cache_enabled:
                     try:
                         self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
                                                    "model": model_used}, now=self._now())
@@ -484,15 +673,15 @@ class Gate:
                         logger.debug("verdict: cache prune skipped: %s", exc)
                 decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
                                            outcome=outcome, route=route.name, model=model_used,
-                                           usd=usd, latency_ms=latency, cached=False,
+                                           usd=total_usd, latency_ms=latency, cached=False,
                                            state_chars=state_chars, attempts=tuple(attempts),
                                            context=context, state_hash=state_hash)
                 self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
                                      "questions": brief.wire()["questions"], "answers": reading.raw,
                                      "provider": route.name, "model": model_used,
-                                     "usd": round(usd, 8)})
+                                     "usd": round(total_usd, 8)})
                 return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
-                                route=route.name, model=model_used, usd=round(usd, 8),
+                                route=route.name, model=model_used, usd=round(total_usd, 8),
                                 latency_ms=latency, cached=False, decision_id=decision_id,
                                 attempts=tuple(attempts), tokens_in=tokens_in, tokens_out=tokens_out)
             finally:

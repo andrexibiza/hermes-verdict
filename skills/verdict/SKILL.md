@@ -174,3 +174,11 @@ typesafe (jev-latest), openai (gpt-6-luna, Decisions API), ollama (laya, tev1), 
 `openai` route speaks the OpenAI Decisions wire format; the others speak the decision-model
 contract; a chain may mix them. A chain fails over in order; if every route fails the call
 returns `provider_error` with the attempts. Do not guess a fallback answer.
+Optional routing intelligence: `local_first: true` tries loopback/free routes first and falls
+through on low confidence or latency (`local_first_min_confidence`,
+`local_first_max_latency_ms`); `disagreement_mode: shadow|enforce` with `disagreement_recipes`
+asks a second route on high-stakes recipes and records/guards disagreement (fail-closed
+actions: approval `ESCALATE`, tool/memory gate `BLOCK`, completion `CONTINUE`, grounding
+`FLAG`, inbound triage `RESPOND`, post-tool `flag`). Both are off by default; disagreement
+checks bypass the cache and budget every route. Worked custom recipes and state templates
+for memory, completion, grounding and KG are in `examples/`.
