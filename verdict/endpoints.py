@@ -33,6 +33,7 @@ class Endpoint:
     key_optional: bool = False
     url_fixed: bool = True
     model_required: bool = False
+    wire: str = "systemone"          # request/response format (see verdict.wire)
 
     def price(self, model: str) -> float | None:
         if model in self.prices:
@@ -62,6 +63,16 @@ CATALOG: dict[str, Endpoint] = {
         prices={"*": 0.042},
         models=("jev-latest", "jev-1.14.0"),
         limits=_JEV,
+    ),
+    "openai": Endpoint(
+        name="openai",
+        url="https://api.openai.com/v1/decisions",
+        default_model="gpt-6-luna",
+        key_env="OPENAI_API_KEY",
+        prices={"gpt-6-luna": 0.10, "*": 0.10},
+        models=("gpt-6-luna",),
+        limits=Limits(max_questions=400),
+        wire="openai_decisions",
     ),
     "ollama": Endpoint(
         name="ollama",
@@ -109,6 +120,7 @@ class Route:
     price_per_token: float
     limits: Limits | None
     key_optional: bool
+    wire: str = "systemone"
 
 
 def parse_chain(spec: str, default_model: str = "") -> list[tuple[str, str]]:
@@ -157,5 +169,5 @@ def resolve_chain(spec: str, *, model: str = "", base_url: str = "",
             raise ValueError(f"no price known for {name}/{mdl}; set usd_per_mtok in the plugin settings")
         routes.append(Route(name=name, url=url, model=mdl, key_env=endpoint.key_env,
                             price_per_token=float(rate) / 1_000_000, limits=endpoint.limits,
-                            key_optional=endpoint.key_optional))
+                            key_optional=endpoint.key_optional, wire=endpoint.wire))
     return routes

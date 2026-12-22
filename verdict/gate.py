@@ -30,6 +30,7 @@ from .recipes import Recipe, get as get_recipe
 from .schema import Brief, Reading
 from .settings import Settings
 from .transport import Response
+from . import wire as wire_module
 
 
 class Transport(Protocol):
@@ -176,9 +177,8 @@ class Gate:
         }, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
-    def _wire_bytes(self, brief: Brief, model: str) -> bytes:
-        body = {"model": model, **brief.wire()}
-        return json.dumps(body, ensure_ascii=False).encode("utf-8")
+    def _wire_bytes(self, brief: Brief, model: str, wire: str = "systemone") -> bytes:
+        return wire_module.encode(brief, model, wire)
 
     def _check_limits(self, brief: Brief, route, body_bytes: int) -> None:
         limits = route.limits
@@ -250,7 +250,7 @@ class Gate:
 
         if dry_run:
             route = routes[0]
-            body = self._wire_bytes(brief, route.model)
+            body = self._wire_bytes(brief, route.model, route.wire)
             self._check_limits(brief, route, len(body))
             tokens = max(1, len(body) // 4)
             return Decision(recipe=recipe_name, reading=None, outcome=None, route=route.name,
@@ -284,7 +284,7 @@ class Gate:
             if self.breaker is not None and self.breaker.is_open(route.name):
                 attempts.append({"route": route.name, "outcome": "skipped", "reason": "breaker open"})
                 continue
-            body = self._wire_bytes(brief, route.model)
+            body = self._wire_bytes(brief, route.model, route.wire)
             try:
                 self._check_limits(brief, route, len(body))
             except UnsupportedBrief as exc:
@@ -335,14 +335,15 @@ class Gate:
                     data = json.loads(response.body)
                 except ValueError:
                     data = None
-                if not isinstance(data, dict) or not isinstance(data.get("answers"), Mapping):
+                answers = wire_module.decode(brief, route.wire, data) if data is not None else None
+                if answers is None:
                     if self.breaker is not None:
                         self.breaker.fail(route.name)
                     attempts.append({"route": route.name, "outcome": "malformed_response"})
                     last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
                     continue
                 try:
-                    reading = Reading.from_wire(brief, data["answers"])
+                    reading = Reading.from_wire(brief, answers)
                 except ReadingError as exc:
                     if self.breaker is not None:
                         self.breaker.fail(route.name)

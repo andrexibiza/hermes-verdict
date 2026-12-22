@@ -46,7 +46,8 @@ def test_schema_covers_every_setting():
 
 def test_secret_settings_are_declared_as_env_secrets():
     schema = manifest()["config_schema"]
-    for key in ("opencode_go_api_key", "typesafe_api_key", "custom_api_key", "ollama_api_key"):
+    for key in ("opencode_go_api_key", "typesafe_api_key", "custom_api_key", "ollama_api_key",
+                "openai_api_key"):
         assert schema[key]["type"] == "secret" and schema[key]["env"]
 
 

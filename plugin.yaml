@@ -115,6 +115,10 @@ config_schema:
     type: secret
     env: VERDICT_OLLAMA_API_KEY
     label: Local Ollama key (only behind an auth proxy)
+  openai_api_key:
+    type: secret
+    env: OPENAI_API_KEY
+    label: OpenAI API key (Decisions API)
   effort_enabled:
     type: bool
     default: false
