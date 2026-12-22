@@ -17,6 +17,10 @@ DEFAULTS = {
     "memory_gate": "off", "memory_gate_chars": 1500,
     "recipes_file": "", "approval_command_chars": 64000,
     "approval_outcomes": True,
+    "verify_gate": "off", "verify_gate_chars": 6000,
+    "inbound_triage": "off", "inbound_triage_chars": 2000,
+    "grounding": "off", "grounding_chars": 6000, "grounding_result_chars": 1500,
+    "model_route_enabled": False, "model_route_models": (), "model_route_quick": "", "model_route_deep": "",
 }
 
 
@@ -92,6 +96,17 @@ class Settings:
     recipes_file: str
     approval_command_chars: int
     approval_outcomes: bool
+    verify_gate: str
+    verify_gate_chars: int
+    inbound_triage: str
+    inbound_triage_chars: int
+    grounding: str
+    grounding_chars: int
+    grounding_result_chars: int
+    model_route_enabled: bool
+    model_route_models: tuple
+    model_route_quick: str
+    model_route_deep: str
 
     @classmethod
     def from_ctx(cls, ctx) -> "Settings":
@@ -103,6 +118,9 @@ class Settings:
         gate = str(mapping.get("pretool_gate") or "off").strip().lower()
         review = str(mapping.get("posttool_review") or "off").strip().lower()
         memory = str(mapping.get("memory_gate") or "off").strip().lower()
+        verify = str(mapping.get("verify_gate") or "off").strip().lower()
+        triage = str(mapping.get("inbound_triage") or "off").strip().lower()
+        grounding = str(mapping.get("grounding") or "off").strip().lower()
         # "model" is a reserved plugin-settings root (ctx.get_config("model") raises), so the
         # setting is named model_name; accept "model" only in plain mappings (tests, callers).
         model_value = mapping.get("model_name")
@@ -143,4 +161,15 @@ class Settings:
             recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
             approval_outcomes=_bool(mapping.get("approval_outcomes"), True),
+            verify_gate=verify if verify in ("off", "shadow", "enforce") else "off",
+            verify_gate_chars=_int(mapping.get("verify_gate_chars"), DEFAULTS["verify_gate_chars"]),
+            inbound_triage=triage if triage in ("off", "shadow", "enforce") else "off",
+            inbound_triage_chars=_int(mapping.get("inbound_triage_chars"), DEFAULTS["inbound_triage_chars"]),
+            grounding=grounding if grounding in ("off", "shadow", "mark") else "off",
+            grounding_chars=_int(mapping.get("grounding_chars"), DEFAULTS["grounding_chars"]),
+            grounding_result_chars=_int(mapping.get("grounding_result_chars"), DEFAULTS["grounding_result_chars"]),
+            model_route_enabled=_bool(mapping.get("model_route_enabled"), False),
+            model_route_models=_tuple(mapping.get("model_route_models"), ()),
+            model_route_quick=str(mapping.get("model_route_quick") or "").strip(),
+            model_route_deep=str(mapping.get("model_route_deep") or "").strip(),
         )

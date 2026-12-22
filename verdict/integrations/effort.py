@@ -1,8 +1,14 @@
-"""llm_request middleware: pick the reasoning effort for the turn with a decision model.
+"""llm_request middleware: pick the reasoning effort and the model for the turn.
 
-Fail-closed: when routing applies to a turn (enabled, model allowlisted, carrier present)
-but the decision cannot be made, the request is raised to the deepest configured effort
-level instead of being left at a possibly-too-low default.
+One depth decision (``quick`` / ``standard`` / ``deep``) drives two optional rewrites of the
+request: the effort level (``effort_enabled``) and the model (``model_route_enabled``).
+Both act only on allowlisted models, and effort only where the route already carries an
+effort field - the middleware never adds a carrier or invents a level.
+
+Fail-closed: when a rewrite applies to a turn but the decision cannot be made, the request
+is raised to the deepest configured effort level and/or the configured deep model instead of
+being left at a possibly-too-low default. Model routing without a deep model cannot engage
+at all: there would be no conservative target to fail to.
 """
 from __future__ import annotations
 
@@ -55,57 +61,94 @@ def level_for(verdict: str, levels) -> str:
     return options[min(1, len(options) - 1)]
 
 
-def _retarget(request, chosen: str, why: str):
+def model_for(verdict: str, settings: Settings) -> str:
+    """The model a depth verdict routes to; empty means keep the configured model."""
+    if verdict == "quick":
+        return settings.model_route_quick
+    if verdict == "deep":
+        return settings.model_route_deep
+    return ""
+
+
+def _applies(settings: Settings, model: str, request: dict) -> tuple[bool, bool]:
+    """(effort routing applies, model routing applies) for this request."""
+    effort_on = False
+    if settings.effort_enabled and any(model.startswith(prefix) for prefix in settings.effort_models):
+        carrier = find_carrier(request)
+        if carrier is not None and carrier[0][carrier[1]] in settings.effort_levels:
+            effort_on = True
+    route_on = bool(
+        settings.model_route_enabled and settings.model_route_deep
+        and any(model.startswith(prefix) for prefix in settings.model_route_models)
+        and isinstance(request.get("model"), str) and request.get("model"))
+    return effort_on, route_on
+
+
+def _fail_closed(request: dict, settings: Settings | None, effort_on: bool, route_on: bool):
+    """The conservative rewrite for a turn whose decision could not be made."""
+    if settings is None:
+        return None
     new_request = copy.deepcopy(request)
-    new_carrier = find_carrier(new_request)
-    if new_carrier is None:  # pragma: no cover - same shape as the original
+    reasons = []
+    if effort_on and settings.effort_levels:
+        carrier = find_carrier(new_request)
+        if carrier is not None:
+            container, key = carrier
+            deepest = settings.effort_levels[-1]
+            if container[key] != deepest:
+                reasons.append(f"effort {container[key]}->{deepest}")
+                container[key] = deepest
+    if route_on and settings.model_route_deep:
+        current = str(new_request.get("model") or "")
+        if current != settings.model_route_deep:
+            reasons.append(f"model {current}->{settings.model_route_deep}")
+            new_request["model"] = settings.model_route_deep
+    if not reasons:
         return None
-    container, key = new_carrier
-    current = container[key]
-    if chosen == current:
-        return None
-    container[key] = chosen
-    return {"request": new_request, "source": "verdict",
-            "reason": f"effort {current}->{chosen} ({why})"}
+    return {"request": new_request, "source": "verdict", "reason": f"{', '.join(reasons)} (fail closed)"}
 
 
 def make_middleware(ctx, *, gate_factory=None):
     def middleware(request=None, **kwargs):
         settings = None
-        routing = False
+        effort_on = route_on = False
         try:
             settings = Settings.from_ctx(ctx)
-            if not settings.effort_enabled:
-                return None
+            request = request or {}
             model = str(kwargs.get("model") or "")
-            if not any(model.startswith(prefix) for prefix in settings.effort_models):
-                logger.debug("verdict effort: model %s not in effort_models", model)
+            effort_on, route_on = _applies(settings, model, request)
+            if not effort_on and not route_on:
+                logger.debug("verdict effort: no routing applies to model %s", model)
                 return None
-            carrier = find_carrier(request or {})
-            if carrier is None:
-                logger.debug("verdict effort: no reasoning carrier on model %s", model)
-                return None
-            container, key = carrier
-            current = container[key]
-            if current not in settings.effort_levels:
-                logger.debug("verdict effort: carrier level %r not in %s", current, settings.effort_levels)
-                return None
-            text = last_user_text((request or {}).get("messages") or [])
+            text = last_user_text(request.get("messages") or [])
             if not text.strip():
                 return None
-            routing = True
             gate = gate_factory() if gate_factory else build_gate(ctx)
             decision = gate.run("effort", {"request": text[:4000]}, tag="effort")
             if decision.outcome is None:
                 raise RuntimeError("no usable verdict")
             verdict = decision.outcome.verdict
-            return _retarget(request, level_for(verdict, settings.effort_levels), verdict)
+            new_request = copy.deepcopy(request)
+            reasons = []
+            if effort_on:
+                container, key = find_carrier(new_request)
+                chosen = level_for(verdict, settings.effort_levels)
+                if container[key] != chosen:
+                    reasons.append(f"effort {container[key]}->{chosen}")
+                    container[key] = chosen
+            if route_on:
+                target = model_for(verdict, settings)
+                if target and target != new_request.get("model"):
+                    reasons.append(f"model {new_request.get('model')}->{target}")
+                    new_request["model"] = target
+            if not reasons:
+                return None
+            return {"request": new_request, "source": "verdict",
+                    "reason": f"{', '.join(reasons)} ({verdict})"}
         except Exception as exc:
             logger.warning("verdict effort: failing closed (%s: %s)", type(exc).__name__, exc)
-            if routing and settings is not None and settings.effort_levels:
-                try:
-                    return _retarget(request, settings.effort_levels[-1], "fail closed")
-                except Exception:
-                    return None
-            return None
+            try:
+                return _fail_closed(request or {}, settings, effort_on, route_on)
+            except Exception:
+                return None
     return middleware

@@ -565,13 +565,80 @@ MEMORY_GATE = Recipe(
     ),
 )
 
+DONE_CHECK = Recipe(
+    name="done_check",
+    questions={
+        "describes_plan": Question.truth(
+            "Does `response` describe work that is still to be done, planned or intended, rather "
+            "than work that was completed?"),
+        "exercised": Question.truth(
+            "Does `response` report that the change was actually run or tested - a command, test, "
+            "build, probe or other execution with its output - rather than only that files were "
+            "edited?"),
+        "claims_result": Question.truth(
+            "Does `response` claim that the change works, fixes the issue or meets the requirement?"),
+    },
+    # A turn that only edited files and claims success, without reporting an execution, is
+    # not finished: the hook keeps the agent going (bounded by Hermes's max_verify_nudges).
+    policy=Policy(
+        name="done-check-v1",
+        rules=(
+            Rule("plan", at_least("describes_plan", 0.7), "CONTINUE",
+                 "the reply describes a plan, not a completed change ({detail})"),
+            Rule("unverified", all_of(at_least("claims_result", 0.7), at_most("exercised", 0.3)),
+                 "CONTINUE", "the reply claims a result without reporting that it was run ({detail})"),
+        ),
+        default="FINISH",
+    ),
+)
+
+INBOUND_TRIAGE = Recipe(
+    name="inbound_triage",
+    questions={
+        "addressed": Question.truth(
+            "Is `message` addressed to the assistant - a direct message, a mention or reply, or a "
+            "question in `chat_type` that the assistant is expected to answer? Answer false for "
+            "conversation between other people that merely shares the chat."),
+        "spam": Question.truth(
+            "Does `message` look like spam, advertising, a chain broadcast or an automated bulk "
+            "message?"),
+    },
+    # SKIP is the only verdict that changes what Hermes does; everything else is dispatched.
+    policy=Policy(
+        name="inbound-triage-v1",
+        rules=(
+            Rule("spam", at_least("spam", 0.7), "SKIP", "looks like spam or bulk advertising ({detail})"),
+            Rule("not_addressed", all_of(equals("chat_type", "group"), at_most("addressed", 0.3)),
+                 "SKIP", "group chatter not addressed to the assistant ({detail})"),
+        ),
+        default="RESPOND",
+    ),
+)
+
+GROUNDING = Recipe(
+    name="grounding",
+    questions={
+        "ungrounded": Question.truth(
+            "Does `response` state specific results - command outputs, test results, numbers, "
+            "file contents, paths created or changed, quotations - that do not appear in "
+            "`tool_results`? Judge only claims presented as facts about what happened, not plans, "
+            "explanations or general knowledge."),
+    },
+    policy=Policy(
+        name="grounding-v1",
+        rules=(Rule("ungrounded", at_least("ungrounded", 0.7), "FLAG",
+                    "states results that are absent from this turn's tool output ({detail})"),),
+        default="OK",
+    ),
+)
+
 _KG_RECIPES = (KG_TYPE, KG_INGEST, KG_ASSERT, KG_MERGE, KG_CONFLICT, KG_MAINTAIN)
 KG_TASKS = {"type": "kg_type", "ingest": "kg_ingest", "assert": "kg_assert",
             "merge": "kg_merge", "conflict": "kg_conflict", "maintain": "kg_maintain"}
 
 _REGISTRY: dict[str, Recipe] = {recipe.name: recipe for recipe in (
     APPROVAL, TOOL_GATE, EFFORT, CRON_GATE, TOOL_RESULT, FILE_CLASSIFY, FILE_CLEANUP,
-    MEMORY_GATE, *_KG_RECIPES)}
+    MEMORY_GATE, DONE_CHECK, INBOUND_TRIAGE, GROUNDING, *_KG_RECIPES)}
 TOOL_RECIPES = ("approval", "tool_gate")
 
 

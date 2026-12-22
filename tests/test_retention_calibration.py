@@ -125,7 +125,7 @@ def test_recipes_validate_command(tmp_path):
         "rules": [{"name": "r", "when": {"at_least": ["q", 0.5]}, "verdict": "YES"}],
         "default": "NO"}}}), encoding="utf-8")
     assert commands.recipes_text(Ctx(recipes_file=str(good)), validate=True) == (
-        f"recipes ok: 14 built-in, 1 user ({good})")
+        f"recipes ok: 17 built-in, 1 user ({good})")
     broken = tmp_path / "broken.json"
     broken.write_text("{nope", encoding="utf-8")
     assert "recipes error:" in commands.recipes_text(Ctx(recipes_file=str(broken)), validate=True)

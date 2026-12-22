@@ -17,7 +17,9 @@ def test_manifest_identity_and_surfaces():
     assert m["version"] == "0.7.0"
     assert m["manifest_version"] == 2
     assert m["provides_tools"] == ["decide"]
-    assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call", "transform_tool_result"}
+    assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call", "transform_tool_result",
+                                        "transform_llm_output", "post_approval_response",
+                                        "pre_verify", "pre_gateway_dispatch"}
     assert m["provides_middleware"] == ["llm_request"]
     assert m["license"] == "MIT"
     assert m["homepage"] == "https://github.com/andrexibiza/hermes-verdict"

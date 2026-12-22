@@ -10,7 +10,7 @@ def test_register_wires_every_surface():
     assert names.count("register_cli_command") == 1
     assert names.count("register_command") == 1
     assert names.count("register_middleware") == 1
-    assert names.count("register_hook") == 5
+    assert names.count("register_hook") == 9
     assert names.count("register_skill") == 1
 
     tool_call = next(call for call in ctx.calls if call[0] == "register_tool")
@@ -19,9 +19,13 @@ def test_register_wires_every_surface():
     assert callable(tool_call[2]["handler"]) and callable(tool_call[2]["check_fn"])
 
     hooks = [call[1][0] for call in ctx.calls if call[0] == "register_hook"]
+    # Counts per hook name, not a set: a second callback on a hook must not pass silently.
     assert hooks.count("pre_tool_call") == 2
-    assert set(hooks) == {"pre_tool_call", "pre_llm_call", "transform_tool_result",
-                          "post_approval_response"}
+    assert hooks.count("transform_tool_result") == 2
+    assert sorted(hooks) == sorted([
+        "pre_tool_call", "pre_tool_call", "pre_llm_call", "transform_tool_result",
+        "transform_tool_result", "transform_llm_output", "post_approval_response",
+        "pre_verify", "pre_gateway_dispatch"])
     middleware = next(call for call in ctx.calls if call[0] == "register_middleware")
     assert middleware[1][0] == "llm_request"
     cli = next(call for call in ctx.calls if call[0] == "register_cli_command")

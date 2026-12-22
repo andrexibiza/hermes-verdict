@@ -49,14 +49,18 @@ def _register_commands(ctx) -> None:
 
 
 def _register_integrations(ctx) -> None:
-    from .integrations import (approval_outcomes, effort, memory_gate, post_tool, skill_router,
-                               tool_gate)
+    from .integrations import (approval_outcomes, effort, inbound_triage, memory_gate, post_tool,
+                               reply_grounding, skill_router, tool_gate, verify_gate)
     ctx.register_middleware("llm_request", effort.make_middleware(ctx))
     ctx.register_hook("pre_tool_call", tool_gate.make_hook(ctx))
     ctx.register_hook("pre_tool_call", memory_gate.make_hook(ctx))
     ctx.register_hook("pre_llm_call", skill_router.make_hook(ctx))
     ctx.register_hook("transform_tool_result", post_tool.make_hook(ctx))
+    ctx.register_hook("transform_tool_result", reply_grounding.make_tool_hook(ctx))
+    ctx.register_hook("transform_llm_output", reply_grounding.make_hook(ctx))
     ctx.register_hook("post_approval_response", approval_outcomes.make_hook(ctx))
+    ctx.register_hook("pre_verify", verify_gate.make_hook(ctx))
+    ctx.register_hook("pre_gateway_dispatch", inbound_triage.make_hook(ctx))
 
 
 def register(ctx) -> None:

@@ -16,7 +16,7 @@ homepage: https://github.com/andrexibiza/hermes-verdict
 requires_hermes: ">=0.23"
 tags: [decision-models, approvals, effort, routing, jev, knowledge-graph]
 provides_tools: [decide]
-provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result]
+provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result, transform_llm_output, post_approval_response, pre_verify, pre_gateway_dispatch]
 provides_middleware: [llm_request]
 config_schema:
   provider:
@@ -193,3 +193,55 @@ config_schema:
     default: true
     label: Grade escalated approvals from the human's answer
     description: "When a person answers an approval the reviewer escalated, record upheld (they denied) or overturned (they approved) on that decision, so calibrate and tune have human-resolved samples."
+  verify_gate:
+    type: str
+    choices: ["off", shadow, enforce]
+    default: "off"
+    label: Completion check after edits
+    description: "shadow logs whether the final reply describes a plan or claims an untested result; enforce keeps the agent going (pre_verify) until it reports running the change. Fails closed to a nudge."
+  verify_gate_chars:
+    type: int
+    default: 6000
+    label: Reply characters sent to the completion check
+  inbound_triage:
+    type: str
+    choices: ["off", shadow, enforce]
+    default: "off"
+    label: Inbound message triage
+    description: "shadow logs which inbound gateway messages look like spam or unaddressed group chatter; enforce skips them before dispatch (pre_gateway_dispatch). A message the gate cannot judge is always dispatched."
+  inbound_triage_chars:
+    type: int
+    default: 2000
+    label: Message characters sent to the triage
+  grounding:
+    type: str
+    choices: ["off", shadow, mark]
+    default: "off"
+    label: Reply grounding check
+    description: "shadow journals replies whose stated results are absent from the turn's tool output; mark appends a [verdict] note to the reply. Fails closed by marking the reply unverified."
+  grounding_chars:
+    type: int
+    default: 6000
+    label: Reply characters sent to the grounding check
+  grounding_result_chars:
+    type: int
+    default: 1500
+    label: Characters kept per tool result for grounding
+  model_route_enabled:
+    type: bool
+    default: false
+    label: Route the model per turn
+    description: "Rewrite the request's model from the same depth decision as effort routing: quick -> model_route_quick, deep -> model_route_deep, standard keeps the configured model. Needs model_route_deep; fails closed to it."
+  model_route_models:
+    type: list
+    default: []
+    label: Models allowed to be rerouted
+    description: "Model-name prefixes of the configured model that routing may replace. Empty = off."
+  model_route_quick:
+    type: str
+    default: ""
+    label: Model for quick turns
+  model_route_deep:
+    type: str
+    default: ""
+    label: Model for deep turns (fail-closed target)
