@@ -38,8 +38,9 @@ and make the operational layer match.
 - **Budgets by tag**: `tag_caps` ({tag: daily USD}) and `approval_reserve_usd`, a slice of the daily
   cap kept for approvals so no other workflow can starve the reviewer. Purse entries and holds carry
   the tag; older databases gain the column in place.
-- **CI**: GitHub Actions runs the suite on Python 3.11–3.14 and `plugins validate` / `doctor --ci`
-  against the targeted Hermes release.
+- **CI**: a GitHub Actions workflow (pytest on 3.11–3.14, then `plugins validate` / `doctor --ci`
+  against the targeted Hermes release) is prepared on the `ci/workflow` branch; publishing it needs a
+  token with the `workflow` scope.
 - **Review fixes** (from a 0.7.0 review): the approval provider's redactor no longer falls back to
   unredacted text; a failed half-open trial re-opens the breaker at any threshold and the single-trial
   lease is a SQLite upsert shared across processes; NaN/inf are rejected everywhere a number is read;

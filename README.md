@@ -595,7 +595,7 @@ hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
 
-Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you run `hermes plugins validate` (it scans the tree). GitHub Actions runs the suite on Python 3.11–3.14 and, against the targeted Hermes release, `plugins validate` and `doctor --ci`.
+Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you run `hermes plugins validate` (it scans the tree). A GitHub Actions workflow (pytest on 3.11–3.14, then `plugins validate` and `doctor --ci` against the targeted Hermes release) is prepared on the `ci/workflow` branch; publishing it needs a token with the `workflow` scope.
 
 Graphics are rendered from the HTML sources in `assets/src/` (`CHROME=/path/to/chrome assets/src/render.sh`).
 
