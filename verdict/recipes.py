@@ -339,20 +339,21 @@ def _kg_type_questions(state: Any) -> Mapping[str, Question]:
     }
 
 
-def _kg_type_interpret(reading, context: Mapping[str, Any]) -> Outcome:
-    chosen = reading.pick("type")
-    if chosen == "new_type":
-        return Outcome("NEW_TYPE", "new_type",
-                       "none of the listed types fit; propose a new type for review")
-    confidence = reading.confidence("type")
-    if confidence is not None and confidence < 0.6:
-        return Outcome("REVIEW", "low_confidence", f"{chosen} scored {confidence:.2f} < 0.60")
-    suffix = f" at {confidence:.2f}" if confidence is not None else ""
-    return Outcome(chosen, "typed", f"best fit: {chosen}{suffix}")
-
-
-KG_TYPE = Recipe(name="kg_type", build_questions=_kg_type_questions,
-                 interpret=_kg_type_interpret)
+KG_TYPE = Recipe(
+    name="kg_type", build_questions=_kg_type_questions,
+    # The low-confidence REVIEW is policy data, not an interpreter: `confidence:type` is the
+    # picked type's probability, and a missing spread is not treated as low confidence.
+    policy=Policy(
+        name="kg-type-v1",
+        rules=(
+            Rule("new_type", equals("type", "new_type"), "NEW_TYPE",
+                 "none of the listed types fit; propose a new type for review"),
+            Rule("low_confidence", at_most("confidence:type", 0.6), "REVIEW",
+                 "best type {type} scored {detail}; under the 0.60 confidence floor"),
+            Rule("typed", is_set("type"), "=type", "best fit: {type}"),
+        ),
+        default="REVIEW",
+    ))
 
 KG_INGEST = Recipe(
     name="kg_ingest",

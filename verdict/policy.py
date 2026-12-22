@@ -20,12 +20,63 @@ def _show(value: Any) -> str:
     return repr(value)
 
 
+def _plain(value: Any) -> str:
+    """A reading value for prose: option keys bare, numbers with two decimals."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return f"{float(value):.2f}"
+    return str(value)
+
+
+def _margin(reading, qid: str) -> float | None:
+    """For a choice with a spread: the picked option's probability minus the runner-up's."""
+    spread = reading.spreads.get(qid)
+    chosen = reading.values.get(qid)
+    if not spread or chosen not in spread:
+        return None
+    others = [float(prob) for key, prob in spread.items() if key != chosen]
+    if not others:
+        return None
+    return float(spread[chosen]) - max(others)
+
+
+def _derived(reading, key: str) -> tuple[bool, Any]:
+    """Uncertainty keys: `confidence:<qid>` and `margin:<qid>`, read from the reading.
+
+    A missing value is reported as not found so a threshold never treats absent uncertainty as
+    certainty: the condition fails and the trace says the key is not a number.
+    """
+    prefix, _, qid = key.partition(":")
+    if not qid or qid not in reading.values:
+        return False, None
+    if prefix == "confidence":
+        value = reading.confidence(qid)
+    elif prefix == "margin":
+        value = _margin(reading, qid)
+    else:
+        return False, None
+    if value is None:
+        return False, None
+    return True, value
+
+
 def _lookup(reading, context: Mapping[str, Any], key: str) -> tuple[bool, Any]:
     if key in context:
         return True, context[key]
     if key in reading.values:
         return True, reading.values[key]
-    return False, None
+    return _derived(reading, key)
+
+
+def _resolve_verdict(verdict: str, reading) -> str:
+    """`=<qid>` returns that answer's value, so a routing recipe can name its target dynamically."""
+    if not verdict.startswith("=") or len(verdict) == 1:
+        return verdict
+    key = verdict[1:]
+    if key not in reading.values:
+        raise SpecError(f"verdict {verdict!r} refers to a question that was not answered")
+    return str(reading.values[key])
 
 
 class Cond:
@@ -59,6 +110,22 @@ class AtMost(Cond):
             return False, f"{self.key} is not a number"
         ok = float(actual) <= float(self.value)
         return ok, f"{self.key} {_show(actual)} {'<=' if ok else '>'} {self.value:g}"
+
+
+@dataclass(frozen=True)
+class Between(Cond):
+    """Inclusive band [low, high]: the shape of an abstain rule ("not settled" means 0.3 to 0.7)."""
+
+    key: str
+    low: float
+    high: float
+
+    def check(self, reading, context):
+        found, actual = _lookup(reading, context, self.key)
+        if not found or isinstance(actual, (str, bool)):
+            return False, f"{self.key} is not a number"
+        ok = float(self.low) <= float(actual) <= float(self.high)
+        return ok, f"{self.key} {_show(actual)} {'in' if ok else 'outside'} [{self.low:g}, {self.high:g}]"
 
 
 @dataclass(frozen=True)
@@ -133,6 +200,12 @@ def at_most(key: str, value: float) -> AtMost:
     return AtMost(key, float(value))
 
 
+def between(key: str, low: float, high: float) -> Between:
+    if float(low) > float(high):
+        raise SpecError("between: low must not exceed high")
+    return Between(key, float(low), float(high))
+
+
 def equals(key: str, value: Any) -> Equals:
     return Equals(key, value)
 
@@ -160,8 +233,14 @@ class Rule:
     then: str
     because: str = ""
 
-    def explain(self, detail: str) -> str:
-        return self.because.replace("{detail}", detail) if self.because else detail
+    def explain(self, detail: str, reading=None) -> str:
+        text = self.because.replace("{detail}", detail) if self.because else detail
+        if reading is None or "{" not in text:
+            return text
+        # `{<qid>}` in a because string names an answer (e.g. "routed to {team}").
+        for qid, value in getattr(reading, "values", {}).items():
+            text = text.replace("{" + str(qid) + "}", _plain(value))
+        return text
 
 
 @dataclass(frozen=True)
@@ -198,12 +277,14 @@ class Policy:
             outcome = Outcome(self.default, "default",
                               f"no rule matched; default is {self.default}", tuple(trace))
         else:
-            outcome = Outcome(chosen.then, chosen.name, chosen.explain(detail), tuple(trace))
+            outcome = Outcome(_resolve_verdict(chosen.then, reading), chosen.name,
+                              chosen.explain(detail, reading), tuple(trace))
         for guard in self.guards:
             passed, detail = guard.when.check(reading, context)
             trace.append({"rule": guard.name, "matched": bool(passed), "detail": detail, "guard": True})
             if passed:
-                outcome = Outcome(guard.then, guard.name, guard.explain(detail), tuple(trace))
+                outcome = Outcome(_resolve_verdict(guard.then, reading), guard.name,
+                                  guard.explain(detail, reading), tuple(trace))
                 break
         return outcome
 
@@ -223,6 +304,8 @@ def condition_to_dict(cond: Cond) -> dict:
         return {"at_least": [cond.key, cond.value]}
     if isinstance(cond, AtMost):
         return {"at_most": [cond.key, cond.value]}
+    if isinstance(cond, Between):
+        return {"between": [cond.key, cond.low, cond.high]}
     if isinstance(cond, Equals):
         return {"equals": [cond.key, cond.value]}
     if isinstance(cond, IsSet):
@@ -251,6 +334,10 @@ def condition_from_dict(data: Any) -> Cond:
             raise SpecError(f"{op}: expected [key, number]")
         cls = AtLeast if op == "at_least" else AtMost
         return cls(arg[0], _number(arg[1], op))
+    if op == "between":
+        if not isinstance(arg, (list, tuple)) or len(arg) != 3 or not isinstance(arg[0], str) or not arg[0]:
+            raise SpecError("between: expected [key, low, high]")
+        return between(arg[0], _number(arg[1], op), _number(arg[2], op))
     if op == "equals":
         if not isinstance(arg, (list, tuple)) or len(arg) != 2 or not isinstance(arg[0], str) or not arg[0]:
             raise SpecError("equals: expected [key, value]")
