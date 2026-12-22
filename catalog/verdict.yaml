@@ -30,7 +30,7 @@ category: tools
 requires_hermes: ">=0.23"
 docs_url: https://github.com/andrexibiza/hermes-verdict#readme
 image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/79e1c81b98c3e280e3ca1bae739ac5a3735fe631/assets/banner.png
-version: "0.7.0"
+version: "0.8.1"
 platforms: []
 capabilities:
   provides_tools: [decide]
