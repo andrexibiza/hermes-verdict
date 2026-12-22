@@ -13,7 +13,7 @@ from .settings import Settings
 SCHEMA = {
     "name": "decide",
     "description": (
-        "Ask a System One decision model typed questions about a state and get calibrated "
+        "Ask a decision model typed questions about a state and get calibrated "
         "probabilities back (no generated text). Use for classification, routing, yes/no gates "
         "and scoring: e.g. 'which team owns this ticket?', 'is this message urgent?'. Question "
         "types: noul (probability a statement is true), choice (one option from criteria), score "

@@ -99,7 +99,7 @@ def make_profile(ctx, *, transport=None, gate_factory: Callable | None = None, c
 
     return VerdictProfile(
         name=PROVIDER_NAME, aliases=(), display_name="Verdict decision models (smart approvals)",
-        description="System One decision model - for auxiliary.approval, not chat",
+        description="Decision model - for auxiliary.approval, not chat",
         env_vars=("VERDICT_DISPATCH_PLACEHOLDER",), base_url="",
         auth_type="api_key", supports_health_check=False, supports_model_listing=True,
         supports_vision=False, fallback_models=MODELS)

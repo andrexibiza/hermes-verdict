@@ -11,7 +11,7 @@
 
 <p align="center">
   <b>One decision-model plugin for Hermes.</b><br>
-  Typed questions — <code>noul</code> (probability a statement is true), <code>choice</code>, <code>score</code> — answered with calibrated probabilities by System One models, wired into the workflows Hermes already runs.
+  Typed questions — <code>noul</code> (probability a statement is true), <code>choice</code>, <code>score</code> — answered with calibrated probabilities by decision models, wired into the workflows Hermes already runs.
 </p>
 
 ---
@@ -360,7 +360,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 |---|---|---|
 | `provider` | `opencode_go` | provider chain, e.g. `opencode_go:jev-1.16, typesafe:jev-latest` |
 | `model_name` | `""` | default model for chain entries without one; blank = provider default. Named `model_name` because Hermes reserves `model` as a plugin-settings root |
-| `base_url` | `""` | only for `ollama` / `custom` (complete System One URL); fixed hosts reject it |
+| `base_url` | `""` | only for `ollama` / `custom` (complete decision endpoint URL); fixed hosts reject it |
 | `usd_per_mtok` | `0` | price override; `0` = built-in list price; required for `custom` |
 | `per_call_cap_usd` | `0.05` | refuse a call whose estimate exceeds this (`-1` = off) |
 | `hourly_cap_usd` | `-1` | rolling 60-minute cap (`-1` = off) |
@@ -413,7 +413,7 @@ Graphics are rendered from the HTML sources in `assets/src/` (`CHROME=/path/to/c
 
 ## Related plugins
 
-Other Hermes decision-model plugins exist and are worth a look: `hermes-system-one` (provider registry and tool), `hermes-jev-approvals` (approval reviewer), `hermes-adaptive-effort` (effort routing). `verdict` is an independent implementation of the same System One wire protocol; it shares no code with them.
+Other Hermes decision-model plugins exist and are worth a look: `hermes-system-one` (provider registry and tool), `hermes-jev-approvals` (approval reviewer), `hermes-adaptive-effort` (effort routing). `verdict` is an independent implementation of the same decision-model wire protocol; it shares no code with them.
 
 ## License
 

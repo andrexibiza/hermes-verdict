@@ -1,6 +1,6 @@
 """Briefs and readings: the typed shape of a decision request and its answer.
 
-A *brief* is a state plus a set of typed questions. The wire format is the System One
+A *brief* is a state plus a set of typed questions. The wire format is the decision-model
 contract (`noul`, `choice`, `score`). A *reading* is the validated answer: probabilities
 as floats, picks as option keys, ranks as floats, plus any distributions the model sent.
 """

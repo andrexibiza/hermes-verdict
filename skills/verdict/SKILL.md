@@ -1,7 +1,7 @@
 ---
 name: verdict
 description: >
-  Write and debug typed questions for System One decision models through the `decide` tool:
+  Write and debug typed questions for decision models through the `decide` tool:
   noul (probability a statement is true), choice (one option from criteria), score (ordered
   levels). Use when classifying, routing, gating yes/no, or scoring text or state with
   calibrated probabilities; when replacing a prompt-and-parse step, keyword match or brittle
@@ -11,7 +11,7 @@ license: MIT
 
 # Writing questions for decision models
 
-A System One model answers typed questions about a `state` you supply and returns calibrated
+A decision model answers typed questions about a `state` you supply and returns calibrated
 probabilities. Nothing is generated; only input tokens are billed. Call it with the `decide`
 tool: pass `state` plus `questions` (or `recipe: "approval"` / `"tool_gate"`), and read
 `answers` back. Recipe calls also return a `decision` with `verdict`, `rule`, `because` and the

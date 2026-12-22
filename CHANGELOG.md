@@ -10,6 +10,7 @@
   array of states; `--short` prints verdict, rule and because only.
 - `/verdict graph <task> <state.json>` and `/verdict recipes` slash shortcuts.
 - 251 tests.
+- Terminology: descriptions call these "decision models"; "System One" is another project's name.
 
 ## 0.4.0 — 2026-12-21
 
@@ -110,6 +111,6 @@ Complete rewrite of the core as an original design. No code is adapted from othe
 
 ## 0.1.0 — 2026-12-21
 
-- First implementation: provider registry, System One client, spend ledger, audit log, approval
+- First implementation: provider registry, decision-model client, spend ledger, audit log, approval
   and tool-gate recipes, decide tool, CLI, approval provider, effort middleware, pre-tool gate,
   cron gate and skill router.

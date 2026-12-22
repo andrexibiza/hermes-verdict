@@ -3,7 +3,7 @@ version: 0.5.0
 manifest_version: 2
 api_version: 1
 description: >-
-  One decision-model layer for Hermes. Typed System One questions (noul, choice, score) answered
+  One decision-model layer for Hermes. Typed decision questions (noul, choice, score) answered
   with calibrated probabilities by a route chain (OpenCode Go Jev/Gemini Decision, TypeSafe Jev,
   local Ollama or any compatible HTTPS endpoint). Adds a `decide` tool, the `hermes verdict` CLI
   and `/verdict` command, the smart-approval reviewer provider, per-turn reasoning-effort routing,
@@ -14,7 +14,7 @@ author: Axl Ibiza
 license: MIT
 homepage: https://github.com/andrexibiza/hermes-verdict
 requires_hermes: ">=0.23"
-tags: [decision-models, system-one, approvals, effort, routing, jev]
+tags: [decision-models, approvals, effort, routing, jev, knowledge-graph]
 provides_tools: [decide]
 provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result]
 provides_middleware: [llm_request]
@@ -33,7 +33,7 @@ config_schema:
     type: str
     default: ""
     label: Endpoint URL
-    description: "Only for ollama and custom (the complete System One URL). Fixed-host providers reject a base_url."
+    description: "Only for ollama and custom (the complete decision endpoint URL). Fixed-host providers reject a base_url."
   usd_per_mtok:
     type: float
     default: 0
