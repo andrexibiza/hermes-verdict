@@ -209,12 +209,16 @@ def file_text(ctx, text: str, short: bool = False) -> str:
         return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
 
-def graph_text(ctx, text: str, short: bool = False) -> str:
-    """Run a knowledge-graph recipe on a JSON state (or a JSON array of states)."""
+def graph_text(ctx, text: str, short: bool = False, limit: int | None = None) -> str:
+    """Run a knowledge-graph recipe on a JSON state (or a JSON array of states).
+
+    Each list element is one billed decision, so a list is cut at *limit* (default 100) and the
+    reply says so with ``truncated`` and ``total``.
+    """
     parts = (text or "").strip().split()
     if not parts:
         return ("usage: hermes verdict graph <" + "|".join(KG_TASKS) + "> <state.json|-> "
-                "[--short]")
+                "[-n N] [--short]")
     task = parts[0].lower()
     recipe_name = KG_TASKS.get(task, task if task.startswith("kg_") else f"kg_{task}")
     path = parts[1] if len(parts) > 1 else "-"
@@ -230,12 +234,15 @@ def graph_text(ctx, text: str, short: bool = False) -> str:
             return _dump({"error": f"unknown graph task {task!r}; choose one of {sorted(KG_TASKS)}"})
         gate = build_gate(ctx)
         if isinstance(state, list):
+            cap = 100 if limit is None else max(1, int(limit))
+            total, shown = len(state), state[:cap]
             results = []
-            for index, item in enumerate(state):
+            for index, item in enumerate(shown):
                 payload = gate.run(recipe, item, tag=f"graph:{task}").as_dict()
                 results.append({"index": index,
                                 "decision": _brief_decision(payload) if short else payload})
-            return _dump({"recipe": recipe.name, "count": len(results), "results": results})
+            return _dump({"recipe": recipe.name, "count": len(results), "results": results,
+                          "total": total, "truncated": total > len(results)})
         payload = gate.run(recipe, state, tag=f"graph:{task}").as_dict()
         return _dump(_brief_decision(payload) if short else payload)
     except Exception as exc:
@@ -252,7 +259,9 @@ def _sweep_candidates(root: Path, *, limit: int, min_age_days: int,
         return []
     for entry in iterator:
         try:
-            if not entry.is_file() or entry.name.startswith("."):
+            # A symlink is not a file in this directory: following one would read (and send)
+            # content from wherever it points, outside the directory being swept.
+            if entry.is_symlink() or not entry.is_file() or entry.name.startswith("."):
                 continue
             # Files inside hidden directories (.git/, .ssh/) are not cleanup candidates either.
             if any(part.startswith(".") for part in entry.relative_to(root).parts[:-1]):
@@ -526,7 +535,8 @@ def gate_cron_text(ctx, text: str = "-") -> str:
 def setup_cli(parser) -> None:
     parser.add_argument("action", nargs="?", default="status", choices=list(ACTIONS))
     parser.add_argument("text", nargs="*")
-    parser.add_argument("-n", "--limit", type=int, default=20)
+    parser.add_argument("-n", "--limit", type=int, default=None,
+                        help="log/sweep: items to show (default 20); graph: max list items, one billed call each (default 100)")
     parser.add_argument("--through-hermes", action="store_true",
                         help="approval-test: route through Hermes's smart-approval path")
     parser.add_argument("--answers", default=None,
@@ -545,53 +555,71 @@ def setup_cli(parser) -> None:
                         help="sweep files: include subdirectories")
 
 
+def _is_error(text: str) -> bool:
+    """True when a CLI reply reports a failure rather than a decision.
+
+    Fail-closed decisions (`fail_closed`, `wakeAgent: false`) are normal output; an error
+    object, a `recipes error:` line or a `verdict: <problem>` status line is not.
+    """
+    body = str(text or "").strip()
+    if body.startswith('{"error"') or body.startswith("recipes error:") or body.startswith("verdict: "):
+        return True
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(value, dict) and "error" in value
+
+
 def make_cli(ctx):
     def run(args) -> int:
         action = getattr(args, "action", "status")
         text = " ".join(getattr(args, "text", []) or [])
+        limit = getattr(args, "limit", None)
         if action == "status":
-            print(status_text(ctx))
+            out = status_text(ctx)
         elif action in ("routes", "providers"):
-            print(routes_text())
+            out = routes_text()
         elif action == "probe":
-            print(probe_text(ctx, text))
+            out = probe_text(ctx, text)
         elif action == "try":
             parts = text.split()
-            print(try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-",
-                           answers=getattr(args, "answers", None)))
+            out = try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-",
+                           answers=getattr(args, "answers", None))
         elif action == "recipes":
-            print(recipes_text(ctx, validate=bool(getattr(args, "validate", False))))
+            out = recipes_text(ctx, validate=bool(getattr(args, "validate", False)))
         elif action == "file":
-            print(file_text(ctx, text, short=getattr(args, "short", False)))
+            out = file_text(ctx, text, short=getattr(args, "short", False))
         elif action == "graph":
-            print(graph_text(ctx, text, short=getattr(args, "short", False)))
+            out = graph_text(ctx, text, short=getattr(args, "short", False), limit=limit)
         elif action == "sweep":
-            print(sweep_text(ctx, text, short=getattr(args, "short", False),
-                             limit=getattr(args, "limit", 20),
+            out = sweep_text(ctx, text, short=getattr(args, "short", False),
+                             limit=20 if limit is None else limit,
                              min_age_days=getattr(args, "min_age_days", 30),
-                             recursive=bool(getattr(args, "recursive", False))))
+                             recursive=bool(getattr(args, "recursive", False)))
         elif action == "log":
-            print(log_text(ctx, getattr(args, "limit", 20)))
+            out = log_text(ctx, 20 if limit is None else limit)
         elif action == "explain":
-            print(explain_text(ctx, text.strip()))
+            out = explain_text(ctx, text.strip())
         elif action == "outcome":
             parts = text.split()
-            print(outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else ""))
+            out = outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
         elif action == "stats":
-            print(stats_text(ctx))
+            out = stats_text(ctx)
         elif action == "calibrate":
-            print(calibrate_text(ctx, svg_path=getattr(args, "svg", None),
-                                 tune=bool(getattr(args, "tune", False))))
+            out = calibrate_text(ctx, svg_path=getattr(args, "svg", None),
+                                 tune=bool(getattr(args, "tune", False)))
         elif action == "cache":
-            print(cache_text(ctx, text.strip() or "stats"))
+            out = cache_text(ctx, text.strip() or "stats")
         elif action == "prune":
-            print(prune_text(ctx))
+            out = prune_text(ctx)
         elif action == "approval-test":
-            print(approval_test_text(ctx, text,
-                                     through_hermes=bool(getattr(args, "through_hermes", False))))
-        elif action == "gate-cron":
-            print(gate_cron_text(ctx, text))
-        return 0
+            out = approval_test_text(ctx, text,
+                                     through_hermes=bool(getattr(args, "through_hermes", False)))
+        else:  # gate-cron
+            out = gate_cron_text(ctx, text)
+        print(out)
+        return 2 if _is_error(out) else 0
     return run
 
 

@@ -187,11 +187,17 @@ class Journal:
             conn.close()
 
     def _migrate_legacy(self) -> None:
-        """Import a pre-SQLite journal.jsonl / outcomes.jsonl pair once, then set them aside."""
-        if self.path.suffix != ".jsonl" or not self.path.exists():
+        """Import a pre-SQLite journal.jsonl / outcomes.jsonl pair once, then set them aside.
+
+        The pair is looked up next to the database (the runtime opens ``journal.sqlite``;
+        the legacy files sit in the same directory), or at ``self.path`` itself when a
+        caller constructs the journal on the legacy file.
+        """
+        legacy = self.path if self.path.suffix == ".jsonl" else self.db_path.with_name("journal.jsonl")
+        if not legacy.exists():
             return
-        rows = _read_jsonl(self.path)
-        outcomes = _read_jsonl(self.path.with_name("outcomes.jsonl"))
+        rows = _read_jsonl(legacy)
+        outcomes = _read_jsonl(legacy.with_name("outcomes.jsonl"))
         try:
             with self._db() as conn:
                 conn.executescript(_SCHEMA)
@@ -207,7 +213,7 @@ class Journal:
         except Exception as exc:  # a broken legacy file must not block the journal
             logger.warning("verdict journal: legacy import skipped: %s", exc)
             return
-        for name in (self.path, self.path.with_name("outcomes.jsonl")):
+        for name in (legacy, legacy.with_name("outcomes.jsonl")):
             if name.exists():
                 try:
                     name.replace(name.with_name(name.name + ".migrated"))
@@ -215,7 +221,7 @@ class Journal:
                     logger.debug("verdict journal: could not set aside %s: %s", name, exc)
 
     @staticmethod
-    def _insert(conn, decision_id: str, row: dict) -> None:
+    def _insert(conn, decision_id: str, row: dict, *, replace: bool = True) -> None:
         record = {key: row.get(key) for key in _COLUMNS}
         record["id"] = decision_id
         record["ts"] = float(record.get("ts") or time.time())
@@ -229,17 +235,25 @@ class Journal:
             record[key] = "" if record.get(key) is None else str(record[key])
         columns = ", ".join(_COLUMNS)
         marks = ", ".join("?" for _ in _COLUMNS)
-        conn.execute(f"INSERT OR REPLACE INTO decisions ({columns}) VALUES ({marks})",
+        verb = "INSERT OR REPLACE" if replace else "INSERT"
+        conn.execute(f"{verb} INTO decisions ({columns}) VALUES ({marks})",
                      tuple(record[key] for key in _COLUMNS))
 
     def record(self, row: dict) -> str:
-        decision_id = "d-" + secrets.token_hex(4)
-        try:
-            with self._lock, self._db() as conn:
-                self._insert(conn, decision_id, {**row, "ts": time.time()})
-        except Exception as exc:  # journaling must never break a gate
-            logger.debug("verdict journal: could not write: %s", exc)
-        return decision_id
+        """Append a decision under a fresh id; a colliding id is regenerated, never replaced."""
+        for _ in range(5):
+            decision_id = "d-" + secrets.token_hex(8)
+            try:
+                with self._lock, self._db() as conn:
+                    self._insert(conn, decision_id, {**row, "ts": time.time()}, replace=False)
+                return decision_id
+            except sqlite3.IntegrityError:
+                continue  # 64-bit id already taken: draw again
+            except Exception as exc:  # journaling must never break a gate
+                logger.debug("verdict journal: could not write: %s", exc)
+                return decision_id
+        logger.warning("verdict journal: could not find a free decision id; row not written")
+        return ""
 
     def rows(self) -> list[dict]:
         with self._db() as conn:
@@ -316,14 +330,20 @@ class Journal:
             marks = ",".join("?" for _ in doomed)
             removed = [_row_from_sqlite(row) for row in conn.execute(
                 f"SELECT * FROM decisions WHERE id IN ({marks}) ORDER BY ts, rowid", doomed).fetchall()]
+            # The human outcomes of the removed decisions are archived with them: they are the
+            # scarcest data in the journal and calibration over the archive needs them.
+            graded = [dict(row) for row in conn.execute(
+                f"SELECT id, outcome, choice, ts FROM outcomes WHERE id IN ({marks}) ORDER BY rowid", doomed).fetchall()]
             archive = self.db_path.with_name(self.db_path.stem + ".pruned.jsonl")
             try:
                 fd = os.open(archive, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
                 with os.fdopen(fd, "a", encoding="utf-8") as handle:
                     for row in removed:
                         handle.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                    for row in graded:
+                        handle.write(json.dumps({"kind": "outcome", **row}, ensure_ascii=False, default=str) + "\n")
             except OSError as exc:
-                # No archive, no delete: the rows stay in the database.
+                # No archive, no delete: the rows and their outcomes stay in the database.
                 logger.warning("verdict journal: prune skipped, could not archive: %s", exc)
                 return 0
             conn.execute(f"DELETE FROM decisions WHERE id IN ({marks})", doomed)

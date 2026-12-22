@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.8.3 — 2026-12-22
+
+Fixes from a review of the journal, the CLI and the recipe loaders (each reproduced with a
+failing test before the fix).
+
+- **A pre-SQLite journal is imported on upgrade after all.** The one-time import of
+  `journal.jsonl` / `outcomes.jsonl` only ran when the journal was opened on the `.jsonl`
+  path, which the runtime never does — so upgrading from ≤ 0.7 silently left every decision
+  and human outcome out of `stats`, `calibrate` and `tune`. The import now looks for the
+  legacy pair next to `journal.sqlite` as well.
+- **Pruning archives human outcomes.** `prune` wrote the doomed decision rows to
+  `journal.pruned.jsonl` but deleted their `upheld`/`overturned` outcomes without archiving
+  them. Outcome and choice now travel with each removed decision (as `{"kind": "outcome"}` lines).
+- **Decision ids are 64-bit and never replace an older row.** `record` drew 32-bit ids and
+  inserted with `INSERT OR REPLACE`, so a collision silently overwrote an older decision and
+  left its outcome pointing at the new one. Ids are now 8 bytes, inserted with `INSERT`, and
+  redrawn on a collision.
+- **`sweep` does not follow symlinks.** A symlink in the swept directory made its target —
+  anywhere on disk — a cleanup candidate, and up to 1,200 characters of it were sent to the
+  provider (redacted). Symlinks are skipped like hidden files.
+- **`graph` over a list is capped.** Each list item is a billed decision and the list was
+  unbounded (50 items → 50 calls). `-n` caps it (default 100) and the reply reports `total`
+  and `truncated`.
+- **The CLI exits 2 on an error, 0 on a decision.** Every action returned 0, so a script
+  could not tell `{"error": ...}` from a fail-closed decision.
+
 ## 0.8.2 — 2026-12-22
 
 Fixes from a second review of 0.8.1 (each reproduced with a failing test before the fix).

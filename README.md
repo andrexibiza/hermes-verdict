@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-378%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-385%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -346,7 +346,9 @@ hermes verdict sweep files ~/Downloads -n 10 --min-age-days 30 --short
 A cron-ready helper for periodic cleanup: takes the largest files older than `--min-age-days` in
 a directory and runs `file_cleanup` on each, printing one verdict per file with the reason. Add
 `--recursive` to descend; without `--short` each result carries the full decision with its trace.
-Schedule it with a Hermes cron job for a weekly cleanup digest.
+Schedule it with a Hermes cron job for a weekly cleanup digest. Symlinks are never candidates:
+a link is not a file in that directory, and following one would read content from wherever it
+points. Hidden files and files inside hidden directories (`.git/`, `.ssh/`) are skipped too.
 
 ### Knowledge graph
 
@@ -418,6 +420,14 @@ hermes verdict recipes --validate     # check the user recipes file
 hermes verdict cache clear
 hermes verdict prune                  # journal retention, expired cache rows, stale holds
 ```
+
+Every CLI action prints one reply and exits `0` for a decision — including a fail-closed one such as
+`gate-cron`'s `{"wakeAgent": false, "reason": "fail_closed"}` — and `2` when the reply is an error
+(`{"error": ...}`, an unreadable state file, an unknown recipe or decision id), so a script can tell
+the two apart. A JSON array passed to `graph` is one billed decision per item; `-n` caps it
+(default 100) and the reply reports `total` and `truncated`. Pruning archives the human outcome
+and choice of every removed decision alongside the decision, so `journal.pruned.jsonl` keeps what
+calibration needs.
 
 - **Failover** — a route is skipped when its breaker is open; otherwise network errors, non-200 responses, malformed answers, missing keys and per-route limits (too many questions, body too large, unsupported kind) move on to the next route. The final `provider_error` lists every attempt.
 - **Circuit breaker** — after `breaker_failures` (3) failures a route is skipped for `breaker_cooldown_s` (60 s). When the cooldown ends one trial call is let through; a success clears it, a failure re-opens it for another cooldown.
@@ -587,7 +597,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `model_route_enabled`, `model_route_models`, `model_route_quick`, `model_route_deep` | `false`, `[]`, `""`, `""` | model routing from the depth decision; needs `model_route_deep` (the fail-closed target) |
 | `skill_router_enabled`, `skill_router_threshold`, `skill_router_roster` | `false`, `0.7`, `12` | skill router |
 | `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
-| `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything); pruned rows are archived to `journal.pruned.jsonl` first |
+| `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything); pruned rows **and their outcomes** are archived to `journal.pruned.jsonl` first |
 | `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`); the result is sent as head and tail with the cut marked |
 | `memory_gate`, `memory_gate_chars` | `off`, `20000` | memory-write gate (`off` / `shadow` / `block`); a write is reviewed whole or blocked, never cut and approved |
 | `verify_gate`, `verify_gate_chars` | `off`, `6000` | completion check after edits (`off` / `shadow` / `enforce`); the reply is sent as head and tail so a closing test summary is never cut off |
@@ -608,7 +618,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 378 tests, no network in tests
+.venv/bin/python -m pytest -q          # 385 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

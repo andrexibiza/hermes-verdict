@@ -104,7 +104,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.2",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.3",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
