@@ -1,4 +1,9 @@
-"""llm_request middleware: pick the reasoning effort for the turn with a decision model."""
+"""llm_request middleware: pick the reasoning effort for the turn with a decision model.
+
+Fail-closed: when routing applies to a turn (enabled, model allowlisted, carrier present)
+but the decision cannot be made, the request is raised to the deepest configured effort
+level instead of being left at a possibly-too-low default.
+"""
 from __future__ import annotations
 
 import copy
@@ -50,8 +55,24 @@ def level_for(verdict: str, levels) -> str:
     return options[min(1, len(options) - 1)]
 
 
+def _retarget(request, chosen: str, why: str):
+    new_request = copy.deepcopy(request)
+    new_carrier = find_carrier(new_request)
+    if new_carrier is None:  # pragma: no cover - same shape as the original
+        return None
+    container, key = new_carrier
+    current = container[key]
+    if chosen == current:
+        return None
+    container[key] = chosen
+    return {"request": new_request, "source": "verdict",
+            "reason": f"effort {current}->{chosen} ({why})"}
+
+
 def make_middleware(ctx, *, gate_factory=None):
     def middleware(request=None, **kwargs):
+        settings = None
+        routing = False
         try:
             settings = Settings.from_ctx(ctx)
             if not settings.effort_enabled:
@@ -72,20 +93,19 @@ def make_middleware(ctx, *, gate_factory=None):
             text = last_user_text((request or {}).get("messages") or [])
             if not text.strip():
                 return None
+            routing = True
             gate = gate_factory() if gate_factory else build_gate(ctx)
             decision = gate.run("effort", {"request": text[:4000]}, tag="effort")
-            verdict = decision.outcome.verdict if decision.outcome is not None else "standard"
-            chosen = level_for(verdict, settings.effort_levels)
-            if chosen == current:
-                return None
-            new_request = copy.deepcopy(request)
-            new_carrier = find_carrier(new_request)
-            if new_carrier is None:  # pragma: no cover - same shape as the original
-                return None
-            new_carrier[0][new_carrier[1]] = chosen
-            return {"request": new_request, "source": "verdict",
-                    "reason": f"effort {current}->{chosen} ({verdict})"}
+            if decision.outcome is None:
+                raise RuntimeError("no usable verdict")
+            verdict = decision.outcome.verdict
+            return _retarget(request, level_for(verdict, settings.effort_levels), verdict)
         except Exception as exc:
-            logger.debug("verdict effort: skipped (%s)", exc)
+            logger.warning("verdict effort: failing closed (%s: %s)", type(exc).__name__, exc)
+            if routing and settings is not None and settings.effort_levels:
+                try:
+                    return _retarget(request, settings.effort_levels[-1], "fail closed")
+                except Exception:
+                    return None
             return None
     return middleware

@@ -23,14 +23,18 @@ def test_enforce_blocks_when_the_gate_errors():
     assert "could not review" in result["message"]
 
 
-def test_enforce_fail_open_is_opt_in():
+def test_enforce_has_no_fail_open_override():
+    # The old `pretool_gate_fail: open` escape hatch is gone: enforce always blocks on error.
     hook = tool_gate.make_hook(ctx(pretool_gate_fail="open"),
                               gate_factory=lambda: FakeGate(exc=RuntimeError("provider down")))
-    assert hook(tool_name="terminal", args={"command": "ls"}) is None
+    assert hook(tool_name="terminal", args={"command": "ls"})["action"] == "block"
 
 
-def test_shadow_and_off_still_fail_open():
+def test_shadow_and_off_do_not_enforce():
     hook = tool_gate.make_hook(ctx(pretool_gate="shadow"),
+                              gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
+    assert hook(tool_name="terminal", args={"command": "ls"}) is None
+    hook = tool_gate.make_hook(ctx(pretool_gate="off"),
                               gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
     assert hook(tool_name="terminal", args={"command": "ls"}) is None
 

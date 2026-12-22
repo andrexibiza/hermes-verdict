@@ -75,7 +75,8 @@ def test_hook_skips_when_disabled_or_roster_is_small(tmp_path):
     assert gate.calls == []
 
 
-def test_hook_fails_open_on_errors(tmp_path):
+def test_hook_says_so_when_routing_cannot_run(tmp_path):
     hook = skill_router.make_hook(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("boom")),
                                   skills_dir=make_roster(tmp_path))
-    assert hook(user_message="excel spreadsheet") is None
+    result = hook(user_message="excel spreadsheet")
+    assert "Skill routing could not run" in result["context"]

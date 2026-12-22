@@ -78,6 +78,23 @@ def test_middleware_skips_when_disabled_or_not_allowed():
     assert gate.calls == []
 
 
-def test_middleware_fails_open_on_errors():
+def test_middleware_fails_closed_to_the_deepest_level_on_errors():
     middleware = effort.make_middleware(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("boom")))
-    assert middleware(request=request(), model="deepseek-v4.1-flash") is None
+    original = request("medium")
+    result = middleware(request=original, model="deepseek-v4.1-flash")
+    assert result["request"]["reasoning_effort"] == "high"
+    assert "medium->high" in result["reason"] and "fail closed" in result["reason"]
+    assert original["reasoning_effort"] == "medium"
+
+
+def test_middleware_fails_closed_when_the_verdict_is_unusable():
+    from verdict.gate import Decision
+
+    empty = Decision(recipe="effort", reading=None, outcome=None, route="opencode_go",
+                     model="jev-1.16", usd=0.0, latency_ms=1, cached=False, decision_id="d")
+    middleware = effort.make_middleware(ctx(), gate_factory=lambda: FakeGate(empty))
+    result = middleware(request=request("low"), model="deepseek-v4.1-flash")
+    assert result["request"]["reasoning_effort"] == "high"
+    # Already at the deepest level: nothing to change.
+    middleware = effort.make_middleware(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("boom")))
+    assert middleware(request=request("high"), model="deepseek-v4.1-flash") is None

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 — 2026-12-22
+
+Fail closed everywhere — no silent passes when a gate cannot decide.
+
+- **Pre-tool gate**: the `pretool_gate_fail` setting is removed; `enforce` always blocks when
+  the decision cannot be made.
+- **Memory gate**: in `block` mode only `STORE` lets a write through; `SKIP`, `REVIEW`, `BLOCK`,
+  `CONFLICT` and any error block it with an explanation.
+- **Post-tool review**: if the review cannot run or returns no usable verdict, the result is
+  marked unverified instead of passing as reviewed.
+- **Effort routing**: if the decision cannot be made, the turn is raised to the deepest
+  configured effort level instead of being left at a possibly-too-low default.
+- **Skill router**: if routing cannot run, the hook injects a line saying so.
+- Approvals (`ESCALATE`), the cron gate (skip) and the enforce-mode tool gate already failed
+  closed and are unchanged.
+- 274 tests.
+
 ## 0.6.0 — 2026-12-22
 
 - **Memory gate**: the `memory_gate` recipe (STORE / SKIP / BLOCK / CONFLICT / REVIEW) and an

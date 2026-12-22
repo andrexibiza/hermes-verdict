@@ -14,8 +14,10 @@ description: >-
   simulated with no model call. Every call goes through one gate: redaction with Hermes's
   redactor, atomic budget holds (per-call/hour/day/month/total), a decision cache, provider
   failover with a circuit breaker, a policy engine with full traces, and a journal with
-  outcome marking, Brier calibration and reliability diagrams. Hooks fail open; approvals fail
-  closed to ESCALATE. Standard library only. Disclosure — the redacted state and questions for
+  outcome marking, Brier calibration and reliability diagrams. Every gate fails closed:
+  approvals ESCALATE, the pre-tool and memory gates block, post-tool review marks the result
+  unverified, effort routing raises to the deepest level, and the cron gate skips the run.
+  Standard library only. Disclosure — the redacted state and questions for
   each decision leave the machine for the selected provider (api.opencode.ai by default;
   api.typesafe.ai, a local Ollama or your own HTTPS endpoint if configured) and are billed to
   your account there (local is free); API keys are secret settings sent only to their own

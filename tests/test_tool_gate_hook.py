@@ -60,10 +60,11 @@ def test_errors_fail_closed_in_enforce():
     assert result["action"] == "block" and "could not review" in result["message"]
 
 
-def test_errors_fail_open_when_configured():
+def test_errors_still_block_when_the_old_open_key_is_set():
     hook = tool_gate.make_hook(ctx(pretool_gate_fail="open"),
                               gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
-    assert hook(tool_name="terminal", args={"command": "ls"}) is None
+    result = hook(tool_name="terminal", args={"command": "ls"})
+    assert result["action"] == "block" and "could not review" in result["message"]
 
 
 def test_terminal_review_sends_the_command_not_every_argument():

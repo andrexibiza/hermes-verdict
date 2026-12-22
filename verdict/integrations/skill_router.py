@@ -1,7 +1,8 @@
-"""pre_llm_call hook: suggest at most one skill for the turn (advisory, fail-open).
+"""pre_llm_call hook: suggest at most one skill for the turn (advisory, fail-closed).
 
 The roster is shortlisted lexically before asking, so the question stays small even when a
-profile has dozens of skills installed.
+profile has dozens of skills installed. If routing is enabled and cannot run, the hook says
+so in its context line instead of passing the turn off as unrouted.
 """
 from __future__ import annotations
 
@@ -64,8 +65,13 @@ def shortlist(roster: list[tuple[str, str]], text: str, limit: int = 12) -> list
     return [(name, description) for _, _, name, description in scored[:max(2, int(limit))]]
 
 
+_FALLBACK = ("[verdict] Skill routing could not run this turn; check the skill list "
+             "directly if a skill may apply.")
+
+
 def make_hook(ctx, *, gate_factory=None, skills_dir=None):
     def pre_llm_call(user_message: str = "", **kwargs):
+        settings = None
         try:
             settings = Settings.from_ctx(ctx)
             if not settings.skill_router_enabled:
@@ -83,12 +89,17 @@ def make_hook(ctx, *, gate_factory=None, skills_dir=None):
                                          "skills": {name: desc for name, desc in picks}},
                                 context={"threshold": settings.skill_router_threshold},
                                 tag="skill_route")
-            chosen = decision.outcome.verdict if decision.outcome is not None else ""
+            if decision.outcome is None:
+                raise RuntimeError("no usable verdict")
+            chosen = decision.outcome.verdict
             if not chosen:
                 return None
             return {"context": (f"[verdict] Skill hint: `{chosen}` looks relevant to this "
                                 "request. Load it if it fits; ignore this hint otherwise.")}
         except Exception as exc:
-            logger.debug("verdict skill router: skipped (%s)", exc)
-            return None
+            logger.warning("verdict skill router: failing closed (%s: %s)",
+                           type(exc).__name__, exc)
+            if settings is not None and not settings.skill_router_enabled:
+                return None
+            return {"context": _FALLBACK}
     return pre_llm_call

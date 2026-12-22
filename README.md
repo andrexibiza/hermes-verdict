@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-270%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-274%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -25,12 +25,12 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | Workflow | What it does |
 |---|---|
 | **Smart approvals** | Five factual questions (`harm`, `policy_cover`, `reviewer_bait`, `credential_access`, `remote_egress`) feed a declarative policy that returns APPROVE / DENY / ESCALATE. No verdict question: the model rates facts, the rules decide. |
-| **Effort routing** | An `llm_request` middleware asks how much deliberate reasoning the turn needs (`quick` / `standard` / `deep`) and rewrites the effort level — only on routes that already carry an effort field, only for allowlisted models, fail-open. |
+| **Effort routing** | An `llm_request` middleware asks how much deliberate reasoning the turn needs (`quick` / `standard` / `deep`) and rewrites the effort level — only on routes that already carry an effort field, only for allowlisted models. If the decision cannot be made it fails closed to the deepest configured level. |
 | **Pre-tool gate** | A `pre_tool_call` hook over chosen tools (`shadow` to log, `enforce` to act). `BLOCK` becomes a tool error; `ESCALATE` becomes Hermes's own human-approval gate. |
 | **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails closed (a run that cannot be judged is skipped, never silently woken); forces a wake after N skips. |
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
-| **Post-tool review** | A `transform_tool_result` hook asks the `tool_result` recipe whether a tool output looks like a failure and (in `hint` mode) appends one `[verdict]` line with retry advice. Off by default. |
-| **Memory gate** | A `pre_tool_call` hook over the built-in `memory` tool (`shadow` to log, `block` to stop sensitive or conflicting writes) driven by the `memory_gate` recipe. Off by default; fail-open. |
+| **Post-tool review** | A `transform_tool_result` hook asks the `tool_result` recipe whether a tool output looks like a failure and (in `hint` mode) appends one `[verdict]` line with retry advice; if the review cannot run, the result is marked unverified. Off by default. |
+| **Memory gate** | A `pre_tool_call` hook over the built-in `memory` tool (`shadow` to log, `block` to stop sensitive or conflicting writes) driven by the `memory_gate` recipe. Off by default; when enabled only `STORE` passes — any other verdict or error blocks the write. |
 | **Sweep** | `hermes verdict sweep files <dir>` picks old files and runs `file_cleanup` on each — a cron-ready cleanup digest. |
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
 | **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
@@ -47,6 +47,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. The check and the hold are one SQLite write transaction, so concurrent callers — in this process or another one sharing the profile's database — cannot race past a cap. Stale holds are reaped by `prune`. |
 | **Policy engine** | Rules are data: condition → verdict → reason. `explain` prints the full trace of every rule tested with its values. |
 | **Custom recipes** | Define your own questions and rules in `$HERMES_HOME/verdict/recipes.yaml`; `try --answers` simulates a policy with no model call. |
+| **Fail closed** | When a gate cannot decide it never silently allows: approvals `ESCALATE`, the pre-tool gate blocks, the memory gate allows only `STORE`, post-tool review marks the result unverified, effort routing raises to the deepest level, the skill router says routing failed, and the cron gate skips the run. |
 | **Journal** | Each decision gets an id, answers, verdict, rule, trace, cost and latency. Mark outcomes (`upheld` / `overturned`) and `stats` reports agreement, spend and cache hits. |
 
 ## Quick start
@@ -174,7 +175,7 @@ hermes config set plugins.entries.verdict.settings.effort_enabled true
 hermes config set plugins.entries.verdict.settings.effort_models '["deepseek"]'   # model-name prefixes
 ```
 
-One `choice` question (`quick` / `standard` / `deep`) maps onto `effort_levels` (default `[low, medium, high]`). The middleware only rewrites an effort value that already exists in the request (`reasoning_effort`, `reasoning.effort`, or `extra_body.reasoning.effort`); it never adds a carrier or invents a level, and it fails open.
+One `choice` question (`quick` / `standard` / `deep`) maps onto `effort_levels` (default `[low, medium, high]`). The middleware only rewrites an effort value that already exists in the request (`reasoning_effort`, `reasoning.effort`, or `extra_body.reasoning.effort`); it never adds a carrier or invents a level, and if the decision cannot be made it fails closed by raising the turn to the deepest configured level.
 
 ### Pre-tool gate
 
@@ -183,7 +184,7 @@ hermes config set plugins.entries.verdict.settings.pretool_gate shadow    # log 
 hermes config set plugins.entries.verdict.settings.pretool_gate enforce   # block / escalate
 ```
 
-Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. In `enforce` mode the gate fails closed: if the decision model is unreachable or returns no usable verdict, the call is blocked with an explanation (`pretool_gate_fail: open` restores fail-open). Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`. For `terminal`, the model judges the `command` (and `timeout`); other tools send their arguments whole.
+Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. In `enforce` mode the gate always fails closed: if the decision model is unreachable or returns no usable verdict, the call is blocked with an explanation. Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`. For `terminal`, the model judges the `command` (and `timeout`); other tools send their arguments whole.
 
 ### Cron wake gate
 
@@ -192,7 +193,7 @@ hermes verdict gate-cron /path/to/state.json
 # {"wakeAgent": true, "reason": "worth_running", "p": 0.95}
 ```
 
-Feed it a small JSON state (what changed, what's open). Proceed only when `wakeAgent` is true. It fails closed: an unreadable state file or a provider error returns `{"wakeAgent": false, "reason": "fail_closed: ..."}` and logs a warning, so an unreviewed run is skipped rather than started. After 5 consecutive skips it forces a wake (`forced_after_skips`); the counter is per job and lives in profile plugin state.
+Feed it a small JSON state (what changed, what's open). Proceed only when `wakeAgent` is true. It fails closed: an unreadable state file or a provider error returns `{"wakeAgent": false, "reason": "fail_closed"}` and logs a warning, so an unreviewed run is skipped rather than started. After 5 consecutive skips it forces a wake (`forced_after_skips`); the counter is per job and lives in profile plugin state.
 
 ### Skill router
 
@@ -204,7 +205,7 @@ The roster is shortlisted lexically (top `skill_router_roster`, default 12) and 
 
 > [verdict] Skill hint: `microsoft-office` looks relevant to this request. Load it if it fits; ignore this hint otherwise.
 
-It needs at least two skills; it is advisory and fail-open.
+It needs at least two skills; it is advisory, and if routing cannot run the hook injects a line saying so instead of passing the turn off as unrouted.
 
 ### Post-tool review
 
@@ -219,7 +220,7 @@ failure transient — and in `hint` mode appends one line to the result:
 
 > [verdict] This tool result looks like a failure (failed 0.93 >= 0.7). Check it before continuing; consider retrying or adjusting the call.
 
-Off by default; `decide` results are never reviewed; fail-open.
+Off by default; `decide` results are never reviewed; if the review cannot run or returns no usable verdict, the result is marked unverified.
 
 ### Memory gate
 
@@ -233,7 +234,7 @@ on every turn. With `memory_gate` on, a `pre_tool_call` hook sends each write to
 `memory_gate` recipe — is it durable, a duplicate, in conflict with `existing`, sensitive? — and
 in `block` mode stops a `BLOCK` (sensitive material) or `CONFLICT` (contradicts what is already
 remembered) with a message telling the model to reconcile or leave it out. Removals and reads are
-never gated; `SKIP` and `REVIEW` only log; the hook fails open if the model is unreachable.
+never gated. `block` is fail-closed: only `STORE` lets the write through — `SKIP`, `REVIEW`, `BLOCK`, `CONFLICT` and any error block it with an explanation; `shadow` only logs.
 
 ### File handling
 
@@ -436,7 +437,6 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `effort_enabled`, `effort_levels`, `effort_models` | `false`, `[low, medium, high]`, `[]` | effort middleware |
 | `skill_router_enabled`, `skill_router_threshold`, `skill_router_roster` | `false`, `0.7`, `12` | skill router |
 | `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
-| `pretool_gate_fail` | `closed` | in enforce mode, an unreachable or unusable decision blocks the call (`open` = allow) |
 | `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything) |
 | `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`) |
 | `memory_gate`, `memory_gate_chars` | `off`, `1500` | memory-write gate (`off` / `shadow` / `block`) and text limit |
@@ -451,7 +451,7 @@ Every call sends `state` — after Hermes's own redactor, applied inside the gat
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 270 tests, no network in tests
+.venv/bin/python -m pytest -q          # 274 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

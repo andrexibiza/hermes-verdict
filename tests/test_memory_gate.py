@@ -78,10 +78,21 @@ def test_block_mode_stops_sensitive_and_conflicting_writes(tmp_path):
     assert out["action"] == "block" and "CONFLICT" in out["message"]
 
 
-def test_store_skip_and_review_pass_through(tmp_path):
-    for verdict in ("STORE", "SKIP", "REVIEW"):
+def test_only_store_passes_in_block_mode(tmp_path):
+    store = memory_gate.make_hook(ctx(), gate_factory=lambda: FakeGate(decision("STORE")))
+    assert store(tool_name="memory", args={"action": "add", "content": "x"}) is None
+    for verdict in ("SKIP", "REVIEW", "BLOCK", "CONFLICT", "WEIRD", ""):
         hook = memory_gate.make_hook(ctx(), gate_factory=lambda: FakeGate(decision(verdict)))
-        assert hook(tool_name="memory", args={"action": "add", "content": "x"}) is None
+        result = hook(tool_name="memory", args={"action": "add", "content": "x"})
+        assert result["action"] == "block", verdict
+        assert "verdict memory gate:" in result["message"]
+
+
+def test_shadow_logs_skip_and_review_too(tmp_path):
+    gate = FakeGate(decision("SKIP"))
+    hook = memory_gate.make_hook(ctx(memory_gate="shadow"), gate_factory=lambda: gate)
+    assert hook(tool_name="memory", args={"action": "add", "content": "x"}) is None
+    assert len(gate.calls) == 1
 
 
 def test_shadow_logs_and_allows(tmp_path):
@@ -129,6 +140,10 @@ def test_text_is_truncated(tmp_path):
     assert len(gate.calls[0][2]["proposal"]) == 200
 
 
-def test_fail_open_on_errors(tmp_path):
+def test_errors_fail_closed_in_block_mode(tmp_path):
     hook = memory_gate.make_hook(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
-    assert hook(tool_name="memory", args={"action": "add", "content": "x"}) is None
+    result = hook(tool_name="memory", args={"action": "add", "content": "x"})
+    assert result["action"] == "block" and "could not review" in result["message"]
+    shadow = memory_gate.make_hook(ctx(memory_gate="shadow"),
+                                   gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
+    assert shadow(tool_name="memory", args={"action": "add", "content": "x"}) is None

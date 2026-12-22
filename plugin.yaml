@@ -1,5 +1,5 @@
 name: verdict
-version: 0.6.0
+version: 0.7.0
 manifest_version: 2
 api_version: 1
 description: >-
@@ -149,12 +149,6 @@ config_schema:
     type: list
     default: [terminal, write_file, patch]
     label: Tools the gate reviews
-  pretool_gate_fail:
-    type: str
-    choices: [closed, open]
-    default: closed
-    label: Pre-tool gate failure mode
-    description: "closed = an unreachable or unusable decision blocks the call in enforce mode (Hermes's own pre_tool_call policy); open = allow it."
   journal_max_rows:
     type: int
     default: 0

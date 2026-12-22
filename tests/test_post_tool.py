@@ -74,8 +74,26 @@ def test_skips_decide_tools_non_strings_and_allowlist():
     assert gate.calls == []
 
 
-def test_fail_open_on_errors():
+def test_errors_mark_the_result_unverified():
     hook = post_tool.make_hook(ctx(), gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
+    out = hook(tool_name="terminal", args={}, result="boom")
+    assert out.startswith("boom")
+    assert "Post-tool review could not run" in out and "unverified" in out
+
+
+def test_unusable_verdict_marks_the_result_unverified():
+    from verdict.gate import Decision
+
+    empty = Decision(recipe="tool_result", reading=None, outcome=None, route="opencode_go",
+                     model="jev-1.16", usd=0.0, latency_ms=1, cached=False, decision_id="d")
+    hook = post_tool.make_hook(ctx(), gate_factory=lambda: FakeGate(empty))
+    out = hook(tool_name="terminal", args={}, result="boom")
+    assert "no usable verdict" in out and "unverified" in out
+
+
+def test_shadow_does_not_mark_results_on_errors():
+    hook = post_tool.make_hook(ctx(posttool_review="shadow"),
+                               gate_factory=lambda: FakeGate(exc=RuntimeError("down")))
     assert hook(tool_name="terminal", args={}, result="boom") is None
 
 

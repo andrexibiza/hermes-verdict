@@ -12,7 +12,7 @@ DEFAULTS = {
     "effort_enabled": False, "effort_levels": ("low", "medium", "high"), "effort_models": (),
     "skill_router_enabled": False, "skill_router_threshold": 0.7, "skill_router_roster": 12,
     "pretool_gate": "off", "pretool_gate_tools": ("terminal", "write_file", "patch"),
-    "pretool_gate_fail": "closed", "journal_max_rows": 0,
+    "journal_max_rows": 0,
     "posttool_review": "off", "posttool_review_tools": (), "posttool_review_chars": 2000,
     "memory_gate": "off", "memory_gate_chars": 1500,
     "recipes_file": "", "approval_command_chars": 64000,
@@ -82,7 +82,6 @@ class Settings:
     skill_router_roster: int
     pretool_gate: str
     pretool_gate_tools: tuple
-    pretool_gate_fail: str
     journal_max_rows: int
     posttool_review: str
     posttool_review_tools: tuple
@@ -133,9 +132,6 @@ class Settings:
             skill_router_roster=_int(mapping.get("skill_router_roster"), 12),
             pretool_gate=gate if gate in ("off", "shadow", "enforce") else "off",
             pretool_gate_tools=_tuple(mapping.get("pretool_gate_tools"), DEFAULTS["pretool_gate_tools"]),
-            pretool_gate_fail=(str(mapping.get("pretool_gate_fail") or DEFAULTS["pretool_gate_fail"]).strip().lower()
-                               if str(mapping.get("pretool_gate_fail") or "").strip().lower() in ("open", "closed")
-                               else DEFAULTS["pretool_gate_fail"]),
             journal_max_rows=_int(mapping.get("journal_max_rows"), DEFAULTS["journal_max_rows"]),
             posttool_review=review if review in ("off", "shadow", "hint") else "off",
             posttool_review_tools=_tuple(mapping.get("posttool_review_tools"), ()),
