@@ -10,17 +10,36 @@
 </p>
 
 <p align="center">
-  <b>One decision-model plugin for Hermes.</b><br>
-  Typed questions — <code>noul</code> (probability a statement is true), <code>choice</code>, <code>score</code> — answered with calibrated probabilities by decision models, wired into the workflows Hermes already runs.
+  <b>The decision layer for Hermes agents.</b><br>
+  Safer tools. Cheaper turns. Every judgment explained, budgeted and auditable.<br>
+  Typed questions answered with calibrated probabilities, wired into the workflows Hermes already runs.
+</p>
+
+<p align="center">
+  <code>hermes plugins install andrexibiza/hermes-verdict</code> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start ↓</a>
 </p>
 
 ---
 
-## Why `verdict`
+## Why you'll want `verdict`
 
-Hermes makes a lot of small judgments: *is this flagged command safe to run? how hard should I think about this turn? does this tool call touch secrets? is this cron run worth waking up for?* Today that is a patchwork of prompts, heuristics and one-off plugins.
+Your agent makes dozens of small judgment calls every session: *is this command safe? will this transfer leak files? should I think harder about this turn — or use a cheaper model? did I actually verify that change? does that memory belong in plain text? is this cron run worth waking up for?*
 
-`verdict` gives those judgments one home. Decision models don't generate text — they answer typed questions about a `state` you hand them and return calibrated probabilities. `verdict` asks the questions, runs the policy, and owns everything around the call: redaction, budgets, caching, failover and a decision journal.
+Today that means prompts, heuristics, custom code and hope. `verdict` turns those calls into **one decision layer inside Hermes**: small calibrated decision models answer typed questions about a state, your policy decides in readable code, and every call is redacted, budgeted, cached, journaled and explainable.
+
+- **Make your agent safer by default.** Native guardrails for **approvals, tool calls, memory writes, replies, completion and inbound messages**: block destructive commands and data exfiltration, keep secrets out of memory, stop the agent from finishing unverified work, mark replies that claim results no tool showed, and triage noise before it costs a model turn. Safety gates **fail closed** — when one cannot decide, the dangerous action does not happen: approvals escalate, risky tool calls block, unverified replies are marked, cron runs skip. (Inbound triage's guarded action is dropping a message, so an unjudged message is dispatched.)
+- **Spend big-model money only where judgment matters.** Decision endpoints cost fractions of a cent and run your policy deterministically. Route easy turns to cheaper or **local/free models first** and escalate on low confidence or latency; use **reasoning-effort and model routing**, the **decision cache**, and hard **per-call, hourly, daily, monthly, total and per-tag budgets** (with a reserved slice for approvals). One expensive model is no longer your only safety mechanism.
+- **See exactly why every decision was made.** `hermes verdict explain <id>` prints the verdict, the rule that fired, the model's answers and the trace of every rule tested. A SQLite **decision journal** keeps cost, latency, route, answers and rule — never the raw state. Track outcomes, Brier score and reliability diagrams, compare against labeled data with `eval`, inspect `trends`, and watch which gates fired in `status`.
+- **Improve from real evidence — safely.** Human answers to escalations grade decisions automatically. The **self-improvement loop** records calibration, replays policy thresholds, applies only bounded, guardrailed changes that never approve a human-denied command, and **rolls changes back automatically** when they regress. `calibrate --tune` and the labeled `eval` run give you the full evidence before and after.
+- **One plugin, the whole decision surface of Hermes.** **Smart approvals**, **reasoning-effort routing**, **model routing**, **pre-tool gate**, **post-tool review**, **memory gate**, **completion check**, **reply grounding**, **inbound triage**, **skill router**, **cron wake gate**, **file classification and cleanup sweep**, and a **six-recipe knowledge graph** — all behind one gate, with a **`decide` tool** and **`/verdict` / `hermes verdict` CLI** for anything custom.
+- **Native to Hermes, nothing else to run.** Installs as a plugin and uses Hermes's own approvals and hooks (`pre_tool_call`, `pre_llm_call`, `transform_tool_result`, `transform_llm_output`, `pre_verify`, `pre_gateway_dispatch`, `llm_request` middleware). Works with OpenCode Go, TypeSafe, OpenAI Decisions, local Ollama or any compatible HTTPS endpoint, with automatic **failover and a circuit breaker**. Runtime is **stdlib-only**.
+- **Yours to control and extend.** Redaction goes through Hermes's own redactor; raw state is never journaled; payload logging is opt-in and every SQLite file is 0600. Choose **activation profiles** (`observe`, `guarded`, `strict`), declarative **YAML recipes** for your own rules, and a readable policy engine with **three-valued logic**, guards and custom question types (`noul`, `choice`, `score`, confidence/margin/band conditions). Try policies with no model call using `try --answers`.
+- **No new prompt engineering, no black-box tuning.** Thresholds live in plain rules you can review, version and test. The bundled tests cover **452 cases** with zero network; the **calibration, eval and benchmark** loop lets you check thresholds against real model readings and measure the gate locally.
+
+**Bottom line:** install it for safer approvals and guardrails, keep it for cheaper routing and a decision record you can actually audit — then let the same layer protect memory, completions, replies and every other judgment your agent makes.
+
+## What it does inside Hermes
 
 | Workflow | What it does |
 |---|---|
