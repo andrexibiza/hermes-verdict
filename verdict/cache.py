@@ -8,6 +8,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .sqlite_private import connect as private_connect
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cache (
   key TEXT PRIMARY KEY,
@@ -22,20 +24,17 @@ class DecisionCache:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        with self._db() as conn:
+        with self._db(write=True) as conn:
             conn.executescript(_SCHEMA)
 
     @contextmanager
-    def _db(self):
-        is_new = not self.path.exists()
-        conn = sqlite3.connect(self.path, timeout=10)
-        if is_new:
-            # The cache holds prompt-derived answers; keep it private to the profile user.
-            self.path.chmod(0o600)
+    def _db(self, *, write: bool = False):
+        conn = private_connect(self.path, timeout=10)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             yield conn
-            conn.commit()
+            if write:
+                conn.commit()
         finally:
             conn.close()
 
@@ -45,7 +44,10 @@ class DecisionCache:
         now = time.time() if now is None else float(now)
         with self._lock, self._db() as conn:
             row = conn.execute("SELECT ts, body FROM cache WHERE key = ?", (key,)).fetchone()
-        if row is None or now - float(row[0]) > ttl_s:
+        if row is None:
+            return None
+        ts = float(row[0])
+        if now < ts or now - ts > ttl_s:
             return None
         try:
             value = json.loads(row[1])
@@ -55,13 +57,13 @@ class DecisionCache:
 
     def put(self, key: str, value: dict, now: float | None = None) -> None:
         now = time.time() if now is None else float(now)
-        body = json.dumps(value, ensure_ascii=False, sort_keys=True)
-        with self._lock, self._db() as conn:
+        body = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        with self._lock, self._db(write=True) as conn:
             conn.execute("INSERT OR REPLACE INTO cache (key, ts, body) VALUES (?, ?, ?)",
                          (key, now, body))
 
     def clear(self) -> int:
-        with self._lock, self._db() as conn:
+        with self._lock, self._db(write=True) as conn:
             count = conn.execute("SELECT COUNT(*) FROM cache").fetchone()[0]
             conn.execute("DELETE FROM cache")
         return int(count)
@@ -71,7 +73,7 @@ class DecisionCache:
         if ttl_s <= 0:
             return 0
         now = time.time() if now is None else float(now)
-        with self._lock, self._db() as conn:
+        with self._lock, self._db(write=True) as conn:
             cursor = conn.execute("DELETE FROM cache WHERE ts < ?", (now - float(ttl_s),))
             return int(cursor.rowcount or 0)
 

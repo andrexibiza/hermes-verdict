@@ -74,6 +74,17 @@ def redact_questions(questions: Mapping[str, Question], redact: Callable[[str], 
     return out
 
 
+def _usage_tokens(value, default: int) -> int:
+    """Parse a provider usage token count, falling back to *default* on bad data."""
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return tokens if tokens >= 0 else default
+
+
 @dataclass(frozen=True)
 class Decision:
     recipe: str
@@ -114,7 +125,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.4",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.5",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
@@ -363,6 +374,8 @@ class Gate:
                     attempts.append({"route": route.name, "outcome": "http_error", "status": response.status})
                     continue
                 if len(response.body) > MAX_RESPONSE_BYTES:
+                    if self.breaker is not None:
+                        self.breaker.fail(route.name)
                     attempts.append({"route": route.name, "outcome": "oversized_response"})
                     last_error = TransportError(f"{route.name}: response larger than 8 MiB", retryable=False)
                     continue
@@ -373,17 +386,26 @@ class Gate:
                 except ValueError:
                     data = None
                 if isinstance(data, Mapping) and isinstance(data.get("usage"), Mapping):
-                    try:
-                        billed_tokens = int(data["usage"].get("input_tokens") or billed_tokens)
-                    except (TypeError, ValueError):
-                        pass
-                answers = wire_module.decode(brief, route.wire, data) if data is not None else None
+                    billed_tokens = _usage_tokens(
+                        data["usage"].get("input_tokens") or billed_tokens, billed_tokens)
+                try:
+                    answers = wire_module.decode(brief, route.wire, data) if data is not None else None
+                except (ReadingError, SpecError) as exc:
+                    answers = None
+                    decode_error = str(exc)
+                else:
+                    decode_error = ""
                 if answers is None:
                     if self.breaker is not None:
                         self.breaker.fail(route.name)
-                    attempts.append({"route": route.name, "outcome": "malformed_response",
-                                     "billed_usd": round(billed_tokens * route.price_per_token, 8)})
-                    last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
+                    attempt = {"route": route.name, "outcome": "malformed_response",
+                               "billed_usd": round(billed_tokens * route.price_per_token, 8)}
+                    if decode_error:
+                        attempt["detail"] = decode_error
+                    attempts.append(attempt)
+                    last_error = TransportError(
+                        f"{route.name}: {decode_error or 'response has no answers object'}",
+                        retryable=False)
                     self._pay_for_unreadable(hold, route=route, recipe=recipe_name, tokens=billed_tokens,
                                              elapsed_ms=response.elapsed_ms, tag=tag)
                     settled = True
@@ -401,11 +423,11 @@ class Gate:
                     settled = True
                     continue
 
-                usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
-                tokens_in = int(usage.get("input_tokens") or tokens)
-                tokens_out = int(usage.get("output_tokens") or 0)
+                usage = data.get("usage") if isinstance(data, Mapping) and isinstance(data.get("usage"), Mapping) else {}
+                tokens_in = _usage_tokens(usage.get("input_tokens") or tokens, tokens)
+                tokens_out = _usage_tokens(usage.get("output_tokens") or 0, 0)
                 usd = tokens_in * route.price_per_token
-                model_used = str(data.get("model") or route.model)
+                model_used = str((data.get("model") if isinstance(data, Mapping) else None) or route.model)
                 latency = int(response.elapsed_ms)
                 self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
                                   usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
@@ -415,8 +437,11 @@ class Gate:
                     self.breaker.success(route.name)
                 outcome = recipe.conclude(reading, context) if recipe is not None else None
                 if use_cache and ttl > 0:
-                    self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
-                                               "model": model_used}, now=self._now())
+                    try:
+                        self.cache.put(cache_key, {"answers": reading.raw, "route": route.name,
+                                                   "model": model_used}, now=self._now())
+                    except Exception as exc:
+                        logger.debug("verdict: cache write skipped: %s", exc)
                     try:
                         # Keep the cache bounded without a background job.
                         self.cache.prune(ttl, now=self._now())

@@ -17,13 +17,13 @@ def test_at_least_and_at_most():
 
 def test_missing_key_fails_without_raising():
     passed, detail = at_least("nope", 0.5).check(R(), {})
-    assert passed is False and "not a number" in detail
+    assert passed is None and "not a number" in detail
 
 
 def test_context_overrides_reading():
     assert is_set("truncated").check(R(truncated=0.0), {"truncated": True})[0] is True
     assert is_set("truncated").check(R(truncated=1.0), {})[0] is True
-    assert is_set("truncated").check(R(), {})[0] is False
+    assert is_set("truncated").check(R(), {})[0] is None
 
 
 def test_equals_is_case_insensitive_for_strings():

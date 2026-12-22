@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.8.5 — 2026-12-22
+
+Fixes from a review of the core modules (policy, schema, breaker, purse, cache, wire,
+transport, gate, plugin), each reproduced with a regression test before the fix.
+
+- **Unknown conditions never negate into passes.** Conditions are three-valued
+  (`True` / `False` / `None` for missing or non-numeric keys); `not`, `all` and `any` use
+  Kleene logic, and `Policy.run` matches only `True`. `not(at_least("missing", 0.5))` and
+  empty compositions no longer pass. Constructors reject bool/non-finite thresholds, empty
+  keys and empty `all_of`/`any_of`.
+- **Provider usage tokens cannot crash a valid 200.** `input_tokens` / `output_tokens`
+  go through a safe parser that rejects bools, negatives, non-numeric strings and
+  non-finite values, falling back to the body-size estimate instead of raising `int()`
+  after reading succeeded.
+- **Readings are strict.** `noul` rejects booleans and `true/false/yes/no` words instead of
+  coercing them to 0.0/1.0 (which bypassed abstention bands); numeric strings still repair
+  with a recorded repair. Explicit confidence must be numeric and inside 0..1 —
+  out-of-range values raise `ReadingError` instead of clamping silently. State, wire and
+  cache JSON reject NaN/Infinity with `allow_nan=False`.
+- **Breaker state is atomic in SQLite.** Failure counts and `until` moved into the same
+  SQLite database as the trial leases; `is_open`, `fail` and `success` run in
+  `BEGIN IMMEDIATE` transactions, so concurrent callers in different processes no longer
+  lose updates through JSON read-modify-write. Failed half-open trials still re-open at any
+  threshold; a legacy `breaker.json` is imported once and set aside.
+- **SQLite files and WAL sidecars are owner-only from creation.** A shared helper
+  pre-creates the database, `-wal` and `-shm` at 0600 and `fchmod`s before SQLite opens
+  them, closing the umask/TOCTOU window in purse, cache, journal and the breaker lease DB.
+- **Wire answers are validated.** OpenAI Decisions answers must match the asked question's
+  type; duplicate names are rejected instead of overwriting; refusals are still dropped.
+  Malformed wire answers fail over with the detail recorded, and unknown wire formats raise
+  `SpecError` instead of silently encoding/decoding as systemone.
+- **Policy explanations substitute once.** `Rule.explain` expands `{detail}` and `{qid}`
+  in a single `re.sub`, so placeholders inside an earlier value are not clobbered.
+- **Fail visibly and trip the breaker.** Provider registration failures propagate instead
+  of being swallowed; oversized 200 responses trip the breaker; `HTTPError` responses are
+  closed and read at most 300 bytes (the gate's snippet limit).
+- **Cache and purse hygiene.** Cache reads do not commit; future timestamps are rejected
+  as stale; purse adds `(tag, ts)` composite indexes for both tables; the provider setting
+  description lists `openai`.
+
 ## 0.8.4 — 2026-12-22
 
 Fixes from a fourth review: two policy holes that let a data upload through, and a live

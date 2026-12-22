@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .policy import AllOf, AnyOf, AtLeast, AtMost, Not
+from .sqlite_private import connect as private_connect
 
 logger = logging.getLogger(__name__)
 
@@ -170,16 +171,8 @@ class Journal:
 
     @contextmanager
     def _db(self):
-        is_new = not self.db_path.exists()
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
+        conn = private_connect(self.db_path, timeout=10, isolation_level=None)
         conn.row_factory = sqlite3.Row
-        if is_new:
-            # Decisions hold prompt-derived answers: keep the file private to the profile user.
-            try:
-                self.db_path.chmod(0o600)
-            except OSError:
-                pass
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             yield conn

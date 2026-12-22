@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .errors import BudgetError
+from .sqlite_private import connect as private_connect
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -79,14 +80,12 @@ class Purse:
                 columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
                 if "tag" not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN tag TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS entries_tag_ts ON entries(tag, ts)")
+            conn.execute("CREATE INDEX IF NOT EXISTS holds_tag_ts ON holds(tag, ts)")
 
     @contextmanager
     def _db(self, *, immediate: bool = False):
-        is_new = not self.path.exists()
-        conn = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        if is_new:
-            # Spend data stays private to the profile user.
-            self.path.chmod(0o600)
+        conn = private_connect(self.path, timeout=10, isolation_level=None)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
             if immediate:

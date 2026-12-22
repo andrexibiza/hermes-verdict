@@ -12,20 +12,19 @@ _SKILL = Path(__file__).resolve().parent.parent / "skills" / "verdict" / "SKILL.
 
 
 def _register_provider(ctx) -> None:
-    try:
-        from providers import list_providers, register_provider
-        from .integrations import approval_outcomes
-        from .integrations.approval_provider import make_profile
-        list_providers()  # force provider discovery so the runtime registration mirrors into auth
+    # Registration failure is not advisory: a missing approval provider would silently
+    # leave smart approvals unrouted. Let the plugin load fail visibly instead.
+    from providers import list_providers, register_provider
+    from .integrations import approval_outcomes
+    from .integrations.approval_provider import make_profile
+    list_providers()  # force provider discovery so the runtime registration mirrors into auth
 
-        def on_escalate(command: str, decision_id: str) -> None:
-            chars = Settings.from_ctx(ctx).approval_command_chars
-            approval_outcomes.remember(ctx, command, decision_id, command_chars=chars)
+    def on_escalate(command: str, decision_id: str) -> None:
+        chars = Settings.from_ctx(ctx).approval_command_chars
+        approval_outcomes.remember(ctx, command, decision_id, command_chars=chars)
 
-        register_provider(make_profile(ctx, on_escalate=on_escalate))
-        logger.info("verdict: approval provider registered")
-    except Exception as exc:
-        logger.warning("verdict: approval provider registration failed: %s", exc)
+    register_provider(make_profile(ctx, on_escalate=on_escalate))
+    logger.info("verdict: approval provider registered")
 
 
 def _register_tool(ctx) -> None:

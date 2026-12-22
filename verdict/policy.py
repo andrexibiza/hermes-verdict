@@ -8,9 +8,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import re
 from typing import Any, Mapping
 
 from .errors import SpecError
+
+
+def _require_key(key: Any, where: str) -> None:
+    if not isinstance(key, str) or not key.strip():
+        raise SpecError(f"{where}: expected a non-empty condition key, got {key!r}")
 
 
 def _show(value: Any) -> str:
@@ -95,9 +101,15 @@ def _numeric(reading, context: Mapping[str, Any], key: str) -> tuple[bool, Any]:
 
 
 class Cond:
-    """Base class for conditions. `check` returns (passed, human-readable detail)."""
+    """Base class for conditions. `check` returns a three-valued result:
 
-    def check(self, reading, context: Mapping[str, Any]) -> tuple[bool, str]:  # pragma: no cover
+    ``(True, detail)`` matched, ``(False, detail)`` tested and did not match, or
+    ``(None, detail)`` could not be evaluated (missing or non-numeric key). Composed
+    conditions use Kleene logic so an unknown never becomes a pass through `Not`,
+    `AllOf` or `AnyOf`.
+    """
+
+    def check(self, reading, context: Mapping[str, Any]) -> tuple[bool | None, str]:  # pragma: no cover
         raise NotImplementedError
 
 
@@ -106,10 +118,14 @@ class AtLeast(Cond):
     key: str
     value: float
 
+    def __post_init__(self):
+        _require_key(self.key, "at_least")
+        _number(self.value, f"at_least threshold for {self.key!r}")
+
     def check(self, reading, context):
         found, actual = _numeric(reading, context, self.key)
         if not found:
-            return False, f"{self.key} is not a number"
+            return None, f"{self.key} is not a number"
         ok = actual >= float(self.value)
         return ok, f"{self.key} {_show(actual)} {'>=' if ok else '<'} {self.value:g}"
 
@@ -119,10 +135,14 @@ class AtMost(Cond):
     key: str
     value: float
 
+    def __post_init__(self):
+        _require_key(self.key, "at_most")
+        _number(self.value, f"at_most threshold for {self.key!r}")
+
     def check(self, reading, context):
         found, actual = _numeric(reading, context, self.key)
         if not found:
-            return False, f"{self.key} is not a number"
+            return None, f"{self.key} is not a number"
         ok = actual <= float(self.value)
         return ok, f"{self.key} {_show(actual)} {'<=' if ok else '>'} {self.value:g}"
 
@@ -135,10 +155,17 @@ class Between(Cond):
     low: float
     high: float
 
+    def __post_init__(self):
+        _require_key(self.key, "between")
+        low = _number(self.low, "between: low")
+        high = _number(self.high, "between: high")
+        if low > high:
+            raise SpecError("between: low must not exceed high")
+
     def check(self, reading, context):
         found, actual = _numeric(reading, context, self.key)
         if not found:
-            return False, f"{self.key} is not a number"
+            return None, f"{self.key} is not a number"
         ok = float(self.low) <= actual <= float(self.high)
         return ok, f"{self.key} {_show(actual)} {'in' if ok else 'outside'} [{self.low:g}, {self.high:g}]"
 
@@ -148,10 +175,13 @@ class Equals(Cond):
     key: str
     value: Any
 
+    def __post_init__(self):
+        _require_key(self.key, "equals")
+
     def check(self, reading, context):
         found, actual = _lookup(reading, context, self.key)
         if not found:
-            return False, f"{self.key} is missing"
+            return None, f"{self.key} is missing"
         if isinstance(actual, str) and isinstance(self.value, str):
             ok = actual.strip().casefold() == self.value.strip().casefold()
         else:
@@ -163,9 +193,14 @@ class Equals(Cond):
 class IsSet(Cond):
     key: str
 
+    def __post_init__(self):
+        _require_key(self.key, "is_set")
+
     def check(self, reading, context):
         found, actual = _lookup(reading, context, self.key)
-        ok = found and bool(actual)
+        if not found:
+            return None, f"{self.key} is not set"
+        ok = bool(actual)
         return ok, f"{self.key} is {'set' if ok else 'not set'}"
 
 
@@ -173,52 +208,82 @@ class IsSet(Cond):
 class AllOf(Cond):
     parts: tuple = ()
 
+    def __post_init__(self):
+        if not isinstance(self.parts, (tuple, list)) or not self.parts:
+            raise SpecError("all: expected at least one condition")
+        if not all(isinstance(part, Cond) for part in self.parts):
+            raise SpecError("all: parts must be conditions")
+
     def check(self, reading, context):
         details = []
+        unknown = False
         ok = True
         for part in self.parts:
             passed, detail = part.check(reading, context)
             details.append(detail)
-            ok = ok and passed
+            if passed is False:
+                ok = False
+            elif passed is None:
+                unknown = True
         joined = "; ".join(details)
-        return ok, joined if ok else f"not all ({joined})"
+        if ok and not unknown:
+            return True, joined
+        if ok:
+            return None, f"not all ({joined})"
+        return False, f"not all ({joined})"
 
 
 @dataclass(frozen=True)
 class AnyOf(Cond):
     parts: tuple = ()
 
+    def __post_init__(self):
+        if not isinstance(self.parts, (tuple, list)) or not self.parts:
+            raise SpecError("any: expected at least one condition")
+        if not all(isinstance(part, Cond) for part in self.parts):
+            raise SpecError("any: parts must be conditions")
+
     def check(self, reading, context):
         details = []
+        unknown = False
         for part in self.parts:
             passed, detail = part.check(reading, context)
             details.append(detail)
-            if passed:
+            if passed is True:
                 return True, detail
-        return False, f"none of ({'; '.join(details)})"
+            if passed is None:
+                unknown = True
+        joined = "; ".join(details)
+        if unknown:
+            return None, f"unknown among ({joined})"
+        return False, f"none of ({joined})"
 
 
 @dataclass(frozen=True)
 class Not(Cond):
     part: Cond
 
+    def __post_init__(self):
+        if not isinstance(self.part, Cond):
+            raise SpecError("not: expected a condition")
+
     def check(self, reading, context):
         passed, detail = self.part.check(reading, context)
+        if passed is None:
+            return None, f"not evaluated ({detail})"
         return (not passed), f"not ({detail})"
 
 
 def at_least(key: str, value: float) -> AtLeast:
-    return AtLeast(key, float(value))
+    return AtLeast(key, value)
 
 
 def at_most(key: str, value: float) -> AtMost:
-    return AtMost(key, float(value))
+    return AtMost(key, value)
 
 
 def between(key: str, low: float, high: float) -> Between:
-    if float(low) > float(high):
-        raise SpecError("between: low must not exceed high")
-    return Between(key, float(low), float(high))
+    return Between(key, low, high)
 
 
 def equals(key: str, value: Any) -> Equals:
@@ -249,13 +314,20 @@ class Rule:
     because: str = ""
 
     def explain(self, detail: str, reading=None) -> str:
-        text = self.because.replace("{detail}", detail) if self.because else detail
-        if reading is None or "{" not in text:
-            return text
-        # `{<qid>}` in a because string names an answer (e.g. "routed to {team}").
-        for qid, value in getattr(reading, "values", {}).items():
-            text = text.replace("{" + str(qid) + "}", _plain(value))
-        return text
+        if not self.because:
+            return detail
+        values = {str(qid): _plain(value)
+                  for qid, value in getattr(reading, "values", {}).items()} if reading is not None else {}
+
+        def replace(match: re.Match[str]) -> str:
+            key = str(match.group(1))
+            if key == "detail":
+                return str(detail)
+            return str(values.get(key, match.group(0)))
+
+        # One pass over the template: placeholders inside a replacement value are never
+        # expanded again, so `{qid}` cannot clobber another answer's text.
+        return re.sub(r"\{([^{}]+)\}", replace, self.because)
 
 
 @dataclass(frozen=True)
@@ -284,8 +356,8 @@ class Policy:
         detail = ""
         for rule in self.rules:
             passed, detail = rule.when.check(reading, context)
-            trace.append({"rule": rule.name, "matched": bool(passed), "detail": detail})
-            if passed:
+            trace.append({"rule": rule.name, "matched": passed is True, "detail": detail})
+            if passed is True:
                 chosen = rule
                 break
         if chosen is None:
@@ -296,8 +368,8 @@ class Policy:
                               chosen.explain(detail, reading), tuple(trace))
         for guard in self.guards:
             passed, detail = guard.when.check(reading, context)
-            trace.append({"rule": guard.name, "matched": bool(passed), "detail": detail, "guard": True})
-            if passed:
+            trace.append({"rule": guard.name, "matched": passed is True, "detail": detail, "guard": True})
+            if passed is True:
                 outcome = Outcome(_resolve_verdict(guard.then, reading), guard.name,
                                   guard.explain(detail, reading), tuple(trace))
                 break

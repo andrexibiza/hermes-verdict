@@ -1,5 +1,5 @@
 name: verdict
-version: 0.8.4
+version: 0.8.5
 manifest_version: 2
 api_version: 1
 description: >-
@@ -25,7 +25,7 @@ config_schema:
     type: str
     default: opencode_go
     label: Provider chain
-    description: "A comma-separated chain tried in order, e.g. 'opencode_go:jev-1.16,typesafe:jev-latest'. Entries: opencode_go, typesafe, ollama, custom. A vendor key is only sent to its own host."
+    description: "A comma-separated chain tried in order, e.g. 'opencode_go:jev-1.16,typesafe:jev-latest'. Entries: opencode_go, typesafe, openai, ollama, custom. A vendor key is only sent to its own host."
   model_name:
     type: str
     default: ""

@@ -118,7 +118,7 @@ class Brief:
         if not isinstance(questions, Mapping) or not questions:
             raise SpecError("questions must be a non-empty object")
         try:
-            json.dumps(state, ensure_ascii=False)
+            json.dumps(state, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError):
             raise SpecError("state must be JSON-serializable") from None
         items = []
@@ -137,7 +137,8 @@ class Brief:
         return {"state": self.state, "questions": {qid: q.wire() for qid, q in self.items}}
 
     def fingerprint(self) -> str:
-        blob = json.dumps(self.wire(), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        blob = json.dumps(self.wire(), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                          allow_nan=False)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
@@ -173,20 +174,15 @@ class Reading:
             repairs.append(f"{qid}: {what}")
 
         def probability(qid: str, raw: Any) -> float | None:
-            # A model that answers true/false (or "0.8" as a string) still means a probability;
-            # coerce that and record the repair. An out-of-range number stays an error: it is a
-            # broken answer, not a confident one, and must fail over or escalate.
+            # A numeric string (\"0.8\") still means a probability and is coerced with a
+            # recorded repair. Booleans and yes/no words do not: ``True`` is not 1.0 and
+            # ``yes`` is not certainty, and coercing them would collapse uncalibrated
+            # outputs to 100% and bypass abstention bands. An out-of-range number stays
+            # an error: it is a broken answer, not a confident one.
             if isinstance(raw, bool):
-                note(qid, f"bool {raw} -> {float(raw)}")
-                return float(raw)
+                return None
             if isinstance(raw, str):
-                text = raw.strip().lower()
-                if text in ("true", "yes"):
-                    note(qid, f"{raw!r} -> 1.0")
-                    return 1.0
-                if text in ("false", "no"):
-                    note(qid, f"{raw!r} -> 0.0")
-                    return 0.0
+                text = raw.strip()
                 try:
                     value = float(text)
                 except ValueError:
@@ -232,13 +228,15 @@ class Reading:
                 if value is None or not 0.0 <= value <= top:
                     raise ReadingError(f"{qid}: score {entry.get('score')!r} is outside 0..{top:g}")
                 values[qid] = value
-            if qid not in confidences:
-                raw_conf = entry.get("confidence")
-                conf = _number(raw_conf) if raw_conf is not None else None
-                if conf is not None:
-                    confidences[qid] = min(1.0, max(0.0, conf))
-                elif raw_conf is not None:
+            raw_conf = entry.get("confidence")
+            if raw_conf is not None:
+                conf = _number(raw_conf)
+                if conf is None:
                     raise ReadingError(f"{qid}: confidence {raw_conf!r} is not a number")
+                if not 0.0 <= conf <= 1.0:
+                    raise ReadingError(f"{qid}: confidence {raw_conf!r} is outside 0..1")
+                if qid not in confidences:
+                    confidences[qid] = conf
         return cls(values=values, raw=dict(answers), spreads=spreads, confidences=confidences,
                    repairs=tuple(repairs))
 

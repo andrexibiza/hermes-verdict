@@ -123,11 +123,11 @@ def test_reading_rejects_non_object_answers():
 
 def test_reading_repairs_unambiguous_types_and_records_them():
     brief = Brief.build("x", {"q": Question.truth("?"), "sev": Question.rank("?", ["a", "b", "c"])})
-    reading = Reading.from_wire(brief, {"q": {"noul": True}, "sev": {"score": 1.0}})
-    assert reading.p("q") == 1.0
-    assert reading.repairs == ("q: bool True -> 1.0",)
-    text = Reading.from_wire(brief, {"q": {"noul": "0.25"}, "sev": {"score": 2}})
-    assert text.p("q") == 0.25 and text.repairs == ("q: '0.25' -> 0.25",)
+    reading = Reading.from_wire(brief, {"q": {"noul": "0.25"}, "sev": {"score": 1.0}})
+    assert reading.p("q") == 0.25 and reading.repairs == ("q: '0.25' -> 0.25",)
+    for raw in (True, False, "true", "yes", "false", "no"):
+        with pytest.raises(ReadingError):
+            Reading.from_wire(brief, {"q": {"noul": raw}, "sev": {"score": 2}})
     clean = Reading.from_wire(brief, {"q": {"noul": 0.5}, "sev": {"score": 2}})
     assert clean.repairs == ()
 

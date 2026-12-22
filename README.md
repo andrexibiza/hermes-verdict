@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-394%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-417%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -46,10 +46,10 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | Gate | What it does |
 |---|---|
 | **Route chains** | `provider` is a chain (`opencode_go:jev-1.16,typesafe:jev-latest`). A failed route fails over to the next — network, HTTP, malformed answer or missing key. |
-| **Circuit breaker** | A route that keeps failing is skipped for a cooldown, then gets one half-open trial call: success closes it, failure re-opens it. State is on disk and visible in `status`. |
+| **Circuit breaker** | A route that keeps failing is skipped for a cooldown, then gets one half-open trial call: success closes it, failure re-opens it. State — failure counts, cooldown and the trial lease — is in one SQLite database (`breaker.leases.sqlite`, 0600) and visible in `status`; all updates are atomic across processes. |
 | **Decision cache** | Identical briefs inside `cache_ttl_s` (default 300 s) are answered from disk at zero cost. `fresh: true` skips it. |
 | **Budget holds** | Every call reserves its estimate first (per-call, hourly, daily, monthly, total caps), then settles with real usage or releases. The check and the hold are one SQLite write transaction, so concurrent callers — in this process or another one sharing the profile's database — cannot race past a cap. Stale holds are reaped by `prune`. |
-| **Policy engine** | Rules are data: condition → verdict → reason. Conditions include `confidence:<question>` and `margin:<question>` (how settled a choice was), the `between` band for abstain rules, and `=<question>` verdicts for routing. `explain` prints the full trace of every rule tested with its values. |
+| **Policy engine** | Rules are data: condition → verdict → reason. Conditions are three-valued: a missing or non-numeric key is unknown and never matches, including under `not`; `all`/`any` compose unknowns with Kleene logic. Conditions include `confidence:<question>` and `margin:<question>` (how settled a choice was), the `between` band for abstain rules, and `=<question>` verdicts for routing. `explain` prints the full trace of every rule tested with its values. |
 | **Custom recipes** | Define your own questions and rules in `$HERMES_HOME/verdict/recipes.yaml`; `try --answers` simulates a policy with no model call. |
 | **Budgets by tag** | Caps apply globally and per call tag (`tag_caps`), and `approval_reserve_usd` keeps a slice of the daily budget for approvals so no other workflow can starve the reviewer. |
 | **Calibration loop** | When a person answers an approval the reviewer escalated, their answer grades that decision automatically; `calibrate` reports per-route accuracy and `calibrate --tune` replays thresholds against those human decisions. |
@@ -628,7 +628,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 
 ## Privacy and cost
 
-Every call sends `state` — after Hermes's own redactor, applied inside the gate for every integration — to the configured provider. The approval path sends a redacted, optionally truncated command plus the operator policy. The journal (`plugin-data/verdict/journal.sqlite`, mode 0600) stores answers, verdict, rule, trace, the policy context, a non-reversible hash of the state, cost and latency — never the state itself. `log_payloads: true` additionally writes each redacted request (state, questions, answers) to `payloads.jsonl` (0600). Budgets are enforced with SQLite holds (`plugin-data/verdict/purse.sqlite`); the decision cache lives in `cache.sqlite`. Output tokens are free on decision endpoints; a typical approval call costs a few thousandths of a cent.
+Every call sends `state` — after Hermes's own redactor, applied inside the gate for every integration — to the configured provider. The approval path sends a redacted, optionally truncated command plus the operator policy. The journal (`plugin-data/verdict/journal.sqlite`, mode 0600) stores answers, verdict, rule, trace, the policy context, a non-reversible hash of the state, cost and latency — never the state itself. `log_payloads: true` additionally writes each redacted request (state, questions, answers) to `payloads.jsonl` (0600). Budgets are enforced with SQLite holds (`plugin-data/verdict/purse.sqlite`); the decision cache lives in `cache.sqlite`; the breaker's counts and trial lease live in `breaker.leases.sqlite`. Every SQLite database — and its `-wal`/`-shm` sidecars — is created 0600 before SQLite opens it. Output tokens are free on decision endpoints; a typical approval call costs a few thousandths of a cent.
 
 The grounding check buffers this turn's tool results in memory (bounded, expiring) to compare a reply against them; nothing from that buffer is written to disk.
 
@@ -636,7 +636,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 394 tests, no network in tests
+.venv/bin/python -m pytest -q          # 417 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

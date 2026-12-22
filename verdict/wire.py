@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 from typing import Any, Mapping
 
+from .errors import ReadingError, SpecError
+
 SYSTEMONE = "systemone"
 OPENAI_DECISIONS = "openai_decisions"
 WIRES = (SYSTEMONE, OPENAI_DECISIONS)
@@ -55,16 +57,29 @@ def from_openai(brief, answers) -> dict:
 
     A refusal carries no value and is dropped, so the reading treats the question as
     unanswered and the route fails over. Answers are matched by ``name``; unnamed or unknown
-    names are ignored.
+    names are ignored. A duplicate name or a type that does not match the asked question is
+    rejected rather than silently overwriting or shaping the wrong answer.
     """
     out: dict[str, dict] = {}
+    seen: set[str] = set()
+    expected = {"noul": "predicate", "choice": "choice", "score": "score"}
     for entry in answers if isinstance(answers, list) else []:
         if not isinstance(entry, Mapping):
             continue
         name = entry.get("name")
         if not isinstance(name, str) or name not in brief.questions:
             continue
+        if name in seen:
+            raise ReadingError(f"duplicate answer for question {name!r}")
+        seen.add(name)
         kind = entry.get("type")
+        if kind == "refusal":
+            continue
+        question = brief.questions[name]
+        want = expected.get(question.kind)
+        if kind != want:
+            raise ReadingError(
+                f"answer {name!r}: type {kind!r} does not match question kind {question.kind!r}")
         item: dict[str, Any] = {}
         if kind == "predicate":
             item["noul"] = entry.get("probability")
@@ -79,8 +94,6 @@ def from_openai(brief, answers) -> dict:
                 item["probabilities"] = spread
         elif kind == "score":
             item["score"] = entry.get("score")
-        else:
-            continue  # a refusal, or a type this plugin does not ask
         if entry.get("confidence") is not None:
             item["confidence"] = entry.get("confidence")
         out[name] = item
@@ -90,9 +103,11 @@ def from_openai(brief, answers) -> dict:
 def encode(brief, model: str, wire: str) -> bytes:
     if wire == OPENAI_DECISIONS:
         body = to_openai(brief, model)
-    else:
+    elif wire == SYSTEMONE:
         body = {"model": model, **brief.wire()}
-    return json.dumps(body, ensure_ascii=False).encode("utf-8")
+    else:
+        raise SpecError(f"unknown wire format {wire!r}; expected one of {WIRES}")
+    return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
 def decode(brief, wire: str, data: Mapping) -> Any:
@@ -101,4 +116,6 @@ def decode(brief, wire: str, data: Mapping) -> Any:
         return None
     if wire == OPENAI_DECISIONS:
         return from_openai(brief, data.get("answers")) or None
-    return data.get("answers")
+    if wire == SYSTEMONE:
+        return data.get("answers")
+    raise SpecError(f"unknown wire format {wire!r}; expected one of {WIRES}")

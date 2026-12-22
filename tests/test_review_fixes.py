@@ -286,8 +286,13 @@ def test_cache_key_ignores_policy_context_and_price_but_not_the_model(tmp_path):
     assert len(h.transport.calls) == 1
 
 
-def test_breaker_writes_its_state_through_a_unique_temp_file(tmp_path):
+def test_breaker_writes_state_into_its_sqlite_database(tmp_path):
     breaker = Breaker(tmp_path / "breaker.json", failures=1, now=lambda: NOW)
     breaker.fail("p")
-    assert not list(tmp_path.glob("*.tmp"))
-    assert json.loads((tmp_path / "breaker.json").read_text())["p"]["until"] == NOW + 60.0
+    assert not (tmp_path / "breaker.json").exists()
+    assert breaker.lease_path.exists()
+    import sqlite3
+    conn = sqlite3.connect(breaker.lease_path)
+    fails, until = conn.execute("SELECT fails, until FROM state WHERE route = 'p'").fetchone()
+    conn.close()
+    assert until == NOW + 60.0 and fails == 0

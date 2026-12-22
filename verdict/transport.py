@@ -11,6 +11,7 @@ from typing import Callable, Mapping
 from .errors import TransportError
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+ERROR_BODY_BYTES = 300
 _RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
@@ -65,9 +66,15 @@ class HttpTransport:
                         {k.lower(): v for k, v in response.headers.items()},
                         response.read(self.max_bytes + 1))
         except urllib.error.HTTPError as exc:
-            return (exc.code,
-                    {k.lower(): v for k, v in (exc.headers or {}).items()},
-                    exc.read(self.max_bytes + 1))
+            try:
+                return (exc.code,
+                        {k.lower(): v for k, v in (exc.headers or {}).items()},
+                        exc.read(min(self.max_bytes, ERROR_BODY_BYTES)))
+            finally:
+                try:
+                    exc.close()
+                except Exception:
+                    pass
 
     def post(self, url: str, payload: bytes, headers: Mapping[str, str]) -> Response:
         attempts = 1 + self.retries
