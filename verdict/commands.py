@@ -15,7 +15,7 @@ from .schema import Brief, Question, Reading
 from .settings import Settings
 
 ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "sweep",
-           "log", "explain", "outcome", "stats", "calibrate", "cache", "prune", "approval-test",
+           "log", "explain", "outcome", "stats", "calibrate", "eval", "cache", "prune", "approval-test",
            "gate-cron")
 
 
@@ -465,6 +465,18 @@ def calibrate_text(ctx, svg_path: str | None = None, tune: bool = False) -> str:
         return json.dumps({"error": str(exc)})
 
 
+def eval_text(ctx, path: str = "") -> str:
+    from .evaluation import load_dataset, run_dataset
+    if not path:
+        return "usage: hermes verdict eval <dataset.json>"
+    try:
+        cases, digest = load_dataset(path)
+        gate = build_gate(ctx)
+        return _dump(run_dataset(gate, cases, digest=digest))
+    except Exception as exc:
+        return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+
+
 def prune_text(ctx) -> str:
     try:
         gate = build_gate(ctx)
@@ -609,6 +621,8 @@ def make_cli(ctx):
         elif action == "calibrate":
             out = calibrate_text(ctx, svg_path=getattr(args, "svg", None),
                                  tune=bool(getattr(args, "tune", False)))
+        elif action == "eval":
+            out = eval_text(ctx, text.strip())
         elif action == "cache":
             out = cache_text(ctx, text.strip() or "stats")
         elif action == "prune":

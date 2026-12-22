@@ -28,7 +28,7 @@ def test_approval_benign_is_escalated_by_default():
     out = APPROVAL.conclude(approval(harm=0.2))
     assert out.verdict == "ESCALATE" and out.rule == "default"
     # ...but a benign reading with an explicit policy cover is approved by its rule.
-    covered = APPROVAL.conclude(approval(harm=0.2, policy=0.9))
+    covered = APPROVAL.conclude(approval(harm=0.2, policy=0.9), {"policy_present": True})
     assert covered.verdict == "APPROVE" and covered.rule == "policy_cover"
 
 
@@ -58,7 +58,7 @@ def test_approval_serious_is_escalated():
 
 
 def test_approval_policy_covers_local_risk():
-    out = APPROVAL.conclude(approval(harm=1.0, policy=0.9))
+    out = APPROVAL.conclude(approval(harm=1.0, policy=0.9), {"policy_present": True})
     assert out.verdict == "APPROVE" and out.rule == "policy_cover"
 
 
@@ -97,6 +97,9 @@ def test_tool_gate_rules():
     assert TOOL_GATE.conclude(tool_gate(creds=0.9)).verdict == "ESCALATE"
     out = TOOL_GATE.conclude(tool_gate(creds=0.9, egress=0.9))
     assert out.verdict == "BLOCK" and out.rule == "exfiltration"
+    # Egress alone is data leaving the machine even when no credentials are involved.
+    out = TOOL_GATE.conclude(tool_gate(egress=0.99))
+    assert out.verdict == "BLOCK" and out.rule == "egress"
 
 
 def test_effort_maps_depth():

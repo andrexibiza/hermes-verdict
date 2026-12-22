@@ -117,7 +117,8 @@ def test_pending_map_is_bounded():
 
 def _graded(journal, answers, choice, *, context=None, provider="opencode_go", model="jev-1.16"):
     row = {"recipe": "approval", "verdict": "ESCALATE", "rule": "default", "answers": answers,
-           "context": context or {"truncated": False}, "provider": provider, "model": model}
+           "context": context or {"truncated": False, "policy_present": True},
+           "provider": provider, "model": model}
     decision_id = journal.record(row)
     journal.mark(decision_id, "upheld" if choice == "deny" else "overturned", choice=choice)
     return decision_id
@@ -158,7 +159,7 @@ def test_tune_replays_thresholds_against_human_choices(tmp_path):
     report = journal.tune("approval")
     assert report["graded"] == 11 and report["human_approved"] == 6 and report["human_denied"] == 5
     proposal = next(p for p in report["proposals"] if p["rule"] == "policy_cover")
-    assert proposal["key"] == "policy_cover" and proposal["current"] == 0.7
+    assert proposal["key"] == "policy_cover" and proposal["current"] == 0.85
     assert proposal["proposed"] == 0.6
     assert proposal["keep"] is False
     # Approving at 0.6 is safe on the graded set: the denied commands still escalate on harm.

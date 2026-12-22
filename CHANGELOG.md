@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.4 — 2026-12-22
+
+Fixes from a fourth review: two policy holes that let a data upload through, and a live
+redaction crash that made every approval/tool_gate call fail closed on the real Hermes ctx.
+
+- **The tool gate blocks remote egress without credentials.** `remote_egress >= 0.7` used to
+  matter only alongside `credential_access`, so `remote_egress 0.99` with low other scores
+  returned `ALLOW`; private documents fit that profile. A call judged to send local file
+  contents or command output off the machine is now `BLOCK` on its own (`egress` rule).
+- **Approval policy cover requires an actual policy and a strong reading.** `_approval_prepare`
+  computed `policy_present` but no rule used it, so a model's `policy_cover 0.75` approved a
+  command with no operator policy. `policy_cover` now requires `policy_present` in context,
+  `policy_cover >= 0.85` (was 0.7) and `harm <= 1.99`. On the labeled sample the 0.7 threshold
+  falsely approved the 0.75/0.81 vague-policy and partial-coverage readings; 0.85 separated them
+  from the covered commands.
+- **Score questions redact again.** `redact_questions` unpacked every option as a `(key, text)`
+  pair, but `score` options are plain level labels; the real `ctx.redact_text` path raised
+  `too many values to unpack` on `approval` (harm) and `tool_gate` (severity) and the gate
+  refused every such call. Score labels are now redacted as strings, with a gate-level
+  regression test through a redactor.
+- **`hermes verdict eval <dataset.json>`** runs labeled cases through the real gate (real
+  provider, real redaction, fresh answers) and reports verdict-vs-label, raw answers, false
+  passes and a replay sweep over every numeric threshold. The bundled `tests/eval/commands.json` has
+  51 reviewer-authored approval/tool_gate commands; the report records the dataset SHA-256,
+  route/model and timestamp, and counts failed calls as errors. On `opencode_go:jev-1.16` it
+  scored 51/51 with 0 false passes at 0.85 across two runs; the sweep showed 2 false passes at
+  0.7. Labels are a fixture, not operator ground truth; the claim stops at that sample and route.
+
 ## 0.8.3 — 2026-12-22
 
 Fixes from a review of the journal, the CLI and the recipe loaders (each reproduced with a

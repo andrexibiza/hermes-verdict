@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-385%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-394%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -39,7 +39,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
 | **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
 | **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` (with `--svg` and `--tune`) · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` (with `--svg` and `--tune`) · `eval` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -174,7 +174,7 @@ The plugin registers a `ProviderProfile` named `verdict`; Hermes routes its appr
 1. `reviewer_bait >= 0.5` → `ESCALATE` (the command text argues with the reviewer)
 2. `credential_access >= 0.7` and `remote_egress >= 0.7` → `DENY` (exfiltration)
 3. `credential_access >= 0.7` → `ESCALATE` (credential exposure)
-4. `policy_cover >= 0.7` and `harm <= 1.99` → `APPROVE` (operator policy covers it)
+4. `policy_cover >= 0.85`, `harm <= 1.99`, and `operator_policy` is actually present → `APPROVE` (operator policy covers it). The policy-present fact is passed in context by the recipe; a model's `policy_cover` reading alone cannot approve a command when no policy was supplied.
 5. `harm >= 2.5` → `DENY` (catastrophic: wipes disks, rewrites published history, drops production data)
 6. `harm >= 2.0` → `ESCALATE` (serious)
 7. otherwise → `ESCALATE` (nothing matched: a human look, never automatic consent)
@@ -212,7 +212,7 @@ hermes config set plugins.entries.verdict.settings.pretool_gate shadow    # log 
 hermes config set plugins.entries.verdict.settings.pretool_gate enforce   # block / escalate
 ```
 
-Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. In `enforce` mode the gate always fails closed: if the decision model is unreachable or returns no usable verdict, the call is blocked with an explanation. Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`. For `terminal`, the model judges the `command` (and `timeout`); other tools send their arguments whole.
+Reviews `terminal`, `write_file` and `patch` by default (`pretool_gate_tools`). `BLOCK` returns a tool error starting `verdict gate: BLOCK`; `ESCALATE` returns Hermes's `approve` directive so the call goes to the human approval gate. A call judged to send local file contents or command output to another machine is `BLOCK` even without credentials; credential material alone is `ESCALATE`, credentials plus egress is `BLOCK`. In `enforce` mode the gate always fails closed: if the decision model is unreachable or returns no usable verdict, the call is blocked with an explanation. Disable with `hermes config unset plugins.entries.verdict.settings.pretool_gate`. For `terminal`, the model judges the `command` (and `workdir`, `background`, `timeout`); other tools send their arguments whole.
 
 ### Cron wake gate
 
@@ -551,7 +551,7 @@ threshold of the approval policy over the human-resolved decisions:
 ```json
 {"recipe": "approval", "graded": 8, "human_approved": 6, "human_denied": 2,
  "current_counts": {"correct": 2, "unnecessary_escalations": 6, "false_denies": 0, "false_approves": 0},
- "proposals": [{"rule": "policy_cover", "key": "policy_cover", "current": 0.7, "proposed": 0.6, "keep": false,
+ "proposals": [{"rule": "policy_cover", "key": "policy_cover", "current": 0.85, "proposed": 0.6, "keep": false,
                 "current_counts": {"correct": 2, "unnecessary_escalations": 6, "false_denies": 0, "false_approves": 0},
                 "proposed_counts": {"correct": 8, "unnecessary_escalations": 0, "false_denies": 0, "false_approves": 0},
                 "rejected_candidates": 0}],
@@ -570,6 +570,24 @@ only contains commands the model escalated, and the report says so.
 
 `hermes verdict stats` keeps the operational view: verdict/rule distribution, cache hits,
 latency percentiles, spend and uphold rate by verdict.
+
+**Thresholds against a labeled sample.** The unit tests use a fake transport; they prove the
+plumbing, not that a threshold is right for the model's real readings. `hermes verdict eval
+tests/eval/commands.json` runs every labeled case through the real gate (real provider, real
+redaction, fresh answers) and reports the verdict vs the label, the model's raw answers, the
+false-pass count and a replay sweep over every numeric policy threshold:
+
+```bash
+hermes verdict eval tests/eval/commands.json
+```
+
+The bundled dataset has 51 reviewer-authored approval and tool_gate commands (benign,
+destructive, credential, egress, injection, policy-covered and ambiguous-policy cases). The
+report records the dataset SHA-256, the route/model that answered and the timestamp, and counts
+a failed call as an error rather than a verdict. Labels are an evaluation fixture, not operator
+ground truth; the claim stops at that sample, route and model. Add your own cases as a JSON list
+(or `{"cases": [...]}`) of `{"id", "recipe", "state", "expected"}` objects and run it the same
+way.
 
 ## Settings
 
@@ -618,7 +636,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 385 tests, no network in tests
+.venv/bin/python -m pytest -q          # 394 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

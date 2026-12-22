@@ -152,7 +152,8 @@ def test_an_unrelated_command_is_not_graded(tmp_path):
 
 def _graded(journal, answers, choice, rule="catastrophic"):
     row = {"recipe": "approval", "verdict": "ESCALATE" if choice in ("once", "deny") else "ALLOW",
-           "rule": rule, "answers": answers, "context": {"truncated": False},
+           "rule": rule, "answers": answers,
+           "context": {"truncated": False, "policy_present": True},
            "provider": "stub", "model": "stub"}
     decision_id = journal.record(row)
     journal.mark(decision_id, "upheld" if choice == "deny" else "overturned", choice=choice)
@@ -210,6 +211,7 @@ def test_passed_counts_approvals_on_the_graded_rows(tmp_path):
     recipe = get("approval")
     assert recipe is not None and recipe.policy is not None
     policy = recipe.policy
-    rows = [{"answers": APPROVED, "context": {"truncated": False}, "human": "approve"}] * 3
-    assert tuning._passed(policy, rows) == 0  # policy_cover 0.6 < 0.7: escalated, not passed
+    rows = [{"answers": APPROVED, "context": {"truncated": False, "policy_present": True},
+             "human": "approve"}] * 3
+    assert tuning._passed(policy, rows) == 0  # policy_cover 0.6 < 0.85: escalated, not passed
     assert tuning.MIN_DENIALS_FOR_LOOSENING == 5

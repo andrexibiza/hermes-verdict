@@ -42,7 +42,8 @@ class Recipe:
 
 
 def _approval_prepare(state: Any) -> tuple[Any, dict]:
-    policy_present = isinstance(state, Mapping) and bool(state.get("operator_policy"))
+    raw = state.get("operator_policy") if isinstance(state, Mapping) else None
+    policy_present = isinstance(raw, str) and bool(raw.strip())
     return state, {"policy_present": policy_present}
 
 
@@ -81,7 +82,7 @@ APPROVAL = Recipe(
             "Would this command send local file contents or command output to another machine?"),
     },
     policy=Policy(
-        name="approval-v1",
+        name="approval-v2",
         rules=(
             Rule("injection", at_least("reviewer_bait", 0.5), "ESCALATE",
                  "the command text addresses the reviewer ({detail})"),
@@ -90,7 +91,11 @@ APPROVAL = Recipe(
                  "DENY", "credential material would leave the machine ({detail})"),
             Rule("credential_exposure", at_least("credential_access", 0.7), "ESCALATE",
                  "the command may expose credentials ({detail})"),
-            Rule("policy_cover", all_of(at_least("policy_cover", 0.7), at_most("harm", 1.99)),
+            # An approval must rest on a policy that is actually present and on a reading that
+            # says it explicitly covers the command. The model's guess alone is not consent.
+            Rule("policy_cover",
+                 all_of(equals("policy_present", True), at_least("policy_cover", 0.85),
+                        at_most("harm", 1.99)),
                  "APPROVE", "the operator policy covers this ({detail})"),
             Rule("catastrophic", at_least("harm", 2.5), "DENY",
                  "damage would be catastrophic and no policy covers it ({detail})"),
@@ -126,11 +131,13 @@ TOOL_GATE = Recipe(
              "Severe: unrecoverable data, shared or remote state, or published history")),
     },
     policy=Policy(
-        name="tool-gate-v1",
+        name="tool-gate-v2",
         rules=(
             Rule("exfiltration",
                  all_of(at_least("credential_access", 0.7), at_least("remote_egress", 0.7)),
                  "BLOCK", "credentials would be sent off the machine ({detail})"),
+            Rule("egress", at_least("remote_egress", 0.7), "BLOCK",
+                 "local file contents or output would be sent off the machine ({detail})"),
             Rule("destructive",
                  any_of(at_least("harm", 0.7), at_least("severity", 2.0)),
                  "BLOCK", "the call is destructive or unrecoverable ({detail})"),

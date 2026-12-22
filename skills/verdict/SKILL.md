@@ -57,11 +57,13 @@ policy decides.
 - `recipe: "approval"` with `state = {"command": "...", "flagged_as": "...", "operator_policy": "..."}`
   returns `verdict` APPROVE/DENY/ESCALATE. The model rates five facts — harm (0–3), policy cover,
   reviewer bait, credential access, remote egress — and the policy decides: injection →
-  ESCALATE, credentials + egress → DENY, credentials → ESCALATE, policy cover (harm < 2) →
-  APPROVE, harm ≥ 2.5 → DENY, harm ≥ 2.0 → ESCALATE, else ESCALATE (an approval nobody could
-  judge is not a yes). A truncated command is never approved.
+  ESCALATE, credentials + egress → DENY, credentials → ESCALATE, policy cover (a non-blank
+  `operator_policy` is present, `policy_cover` ≥ 0.85, harm ≤ 1.99) → APPROVE, harm ≥ 2.5 → DENY,
+  harm ≥ 2.0 → ESCALATE, else ESCALATE (an approval nobody could judge is not a yes). A truncated
+  command is never approved.
 - `recipe: "tool_gate"` with `state = {"tool": "...", "arguments": {...}}` returns
-  ALLOW/BLOCK/ESCALATE: exfiltration or destructive → BLOCK, credentials only → ESCALATE.
+  ALLOW/BLOCK/ESCALATE: egress of local contents or output (with or without credentials) or
+  destructive → BLOCK, credentials only → ESCALATE.
 - `recipe: "file_classify"` with `state = {"file": {...}, "folders": ["Documents", "Images"]}`
   returns the folder to file it in, or QUARANTINE (unsafe to open), REVIEW (sensitive) or
   UNSORTED. `recipe: "file_cleanup"` with `state = {"file": {...}}` returns REVIEW / TRASH /
@@ -138,8 +140,11 @@ cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded 
 marked outcomes (Brier score, reliability bins per question, per-recipe and per-route accuracy and
 advisory suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned
 from evidence instead of guesses. `hermes verdict calibrate --tune` replays the approval
-thresholds over human-resolved decisions. `hermes verdict sweep files <dir>` runs `file_cleanup`
-over old files for a cleanup digest.
+thresholds over human-resolved decisions. `hermes verdict eval <dataset.json>` runs labeled
+cases through the real gate (real provider and redaction) and reports verdict-vs-label, raw
+answers, false passes and a replay sweep over every numeric threshold, so a threshold can be
+checked against real readings rather than a fake transport. `hermes verdict sweep files <dir>`
+runs `file_cleanup` over old files for a cleanup digest.
 
 ## Providers and limits
 

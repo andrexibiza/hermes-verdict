@@ -56,10 +56,20 @@ def redact_state(state: Any, redact: Callable[[str], str]) -> Any:
 
 def redact_questions(questions: Mapping[str, Question], redact: Callable[[str], str]) -> dict:
     """Redact question instructions and option descriptions: agent-authored calls can interpolate
-    text into them just as they do into state."""
+    text into them just as they do into state.
+
+    Score options are plain level labels, not (key, description) pairs; unpacking them as
+    pairs raises on every recipe with a `score` question (approval's harm, tool_gate's
+    severity) and made the live redactor refuse every such call.
+    """
     out = {}
     for qid, question in questions.items():
-        options = tuple((key, redact(text) if isinstance(text, str) else text) for key, text in question.options)
+        if question.kind == "score":
+            options = tuple(redact(text) if isinstance(text, str) else text
+                            for text in question.options)
+        else:
+            options = tuple((key, redact(text) if isinstance(text, str) else text)
+                            for key, text in question.options)
         out[qid] = Question(question.kind, redact(question.prompt), options)
     return out
 
@@ -104,7 +114,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.3",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.4",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
