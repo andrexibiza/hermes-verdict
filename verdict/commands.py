@@ -442,7 +442,7 @@ def calibrate_text(ctx, svg_path: str | None = None, tune: bool = False) -> str:
         gate = build_gate(ctx)
         if tune:
             return _dump(gate.journal.tune("approval"))
-        report = gate.journal.calibration()
+        report = gate.journal.calibration(recipes=all_recipes(Settings.from_ctx(ctx).recipes_file or None))
         if not report["samples"]:
             return ("no graded decisions yet: mark outcomes with "
                     "`hermes verdict outcome <id> upheld|overturned`, then re-run calibrate")

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-326%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-356%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -495,7 +495,10 @@ resolution recipe and a custom post-tool check — live in [`examples/`](example
 turns those grades into feedback:
 
 - **Brier score** per question and overall — how close the model's probabilities were to what
-  actually happened (an overturned `DENY` means the risk answer was wrong).
+  actually happened. Only the noul answers in the matched rule's condition are scored: the rule fired
+  because those answers were on one side of a threshold, so an upheld decision means that side was
+  right and an overturned one means it was wrong. Sibling questions, score answers and default
+  verdicts did not drive anything and are not scored.
 - **Reliability bins** — mean predicted probability vs observed frequency per decile, overall and
   per question.
 - **Per-recipe and per-route accuracy** — graded decisions, upheld/overturned counts, uphold rate and Brier per
@@ -587,7 +590,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 326 tests, no network in tests
+.venv/bin/python -m pytest -q          # 356 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
@@ -608,6 +611,7 @@ Releases are tagged (`v0.8.0`) with notes from the changelog; a marketplace cata
 - **`budget_exceeded` with `open holds` above zero** — a previous call died before settling. `hermes verdict prune` reaps holds older than 5 minutes.
 - **`provider_error` with attempts** — every route failed; `hermes verdict status` shows breaker state, `hermes verdict routes` shows the catalog.
 - **`pretool_gate` shows as `false` in config** — `hermes config set ... pretool_gate off` writes a YAML boolean (`off` is parsed as `false`). Behaviour still reads as `off`, but the schema warns. Set modes with `shadow` or `enforce`, and return to off with `hermes config unset plugins.entries.verdict.settings.pretool_gate`.
+- **A gate mode you set is not a mode** — `memory_gate: enforce` is not a mode (the memory gate calls it `block`). An unrecognized mode resolves to the gate's strictest mode with a WARNING in the log — never to off. Check the gateway log for `is not a mode`.
 
 ## Related plugins
 

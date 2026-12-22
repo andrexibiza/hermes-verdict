@@ -40,9 +40,18 @@ and make the operational layer match.
   the tag; older databases gain the column in place.
 - **CI**: GitHub Actions runs the suite on Python 3.11–3.14 and `plugins validate` / `doctor --ci`
   against the targeted Hermes release.
+- **Review fixes** (from a 0.7.0 review): the approval provider's redactor no longer falls back to
+  unredacted text; a failed half-open trial re-opens the breaker at any threshold and the single-trial
+  lease is a SQLite upsert shared across processes; NaN/inf are rejected everywhere a number is read;
+  `settle` is one transaction and `reserve` reaps stale holds; redaction covers mapping keys and
+  question instructions; an unrecognized gate mode resolves to the strictest mode with a warning
+  instead of turning the gate off; the memory gate reviews unknown actions and skips only removals
+  and reads; calibration scores the answers that drove the verdict (see above) instead of every answer
+  against `upheld`; `sweep --recursive` skips hidden directories; the cache key no longer misses on
+  policy-context or price changes.
 - README: `hermes plugins install andrexibiza/hermes-verdict`; the exfiltration example no longer
   pipes a credential file (the validator's `read_secrets_file` caution is gone).
-- 326 tests.
+- 356 tests.
 
 ## 0.7.0 — 2026-12-22
 

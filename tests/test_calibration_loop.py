@@ -125,9 +125,12 @@ def _graded(journal, answers, choice, *, context=None, provider="opencode_go", m
 
 def test_calibration_reports_per_route(tmp_path):
     journal = Journal(tmp_path / "journal.sqlite")
-    one = journal.record({"recipe": "approval", "verdict": "DENY", "answers": {"harm": 0.9},
+    # credential_exposure = credential_access >= 0.7: the answer that drove both verdicts.
+    one = journal.record({"recipe": "approval", "verdict": "DENY", "rule": "credential_exposure",
+                          "answers": {"credential_access": 0.9},
                           "provider": "opencode_go", "model": "jev-1.16"})
-    two = journal.record({"recipe": "approval", "verdict": "DENY", "answers": {"harm": 0.2},
+    two = journal.record({"recipe": "approval", "verdict": "DENY", "rule": "credential_exposure",
+                          "answers": {"credential_access": 0.2},
                           "provider": "typesafe", "model": "jev-latest"})
     journal.mark(one, "upheld")
     journal.mark(two, "overturned")

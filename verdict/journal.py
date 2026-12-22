@@ -20,6 +20,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .policy import AllOf, AnyOf, AtLeast, AtMost, Not
+
 logger = logging.getLogger(__name__)
 
 OUTCOMES = ("upheld", "overturned")
@@ -109,6 +111,52 @@ def _percentile(sorted_values: list[float], fraction: float) -> float:
         return 0.0
     index = min(len(sorted_values) - 1, max(0, int(round(fraction * (len(sorted_values) - 1)))))
     return float(sorted_values[index])
+
+
+def _driver_sides(cond, matched: bool = True) -> list[tuple[str, str]]:
+    """(key, 'high' | 'low') for every numeric leaf the matched condition actually acted on.
+
+    An ``at_least`` that matched acted on a high answer; an ``at_most`` on a low one. A
+    ``not`` inverts the side, an ``all`` means every leaf matched, and an ``any`` with several
+    branches does not say which one fired, so it contributes nothing.
+    """
+    if isinstance(cond, AtLeast):
+        return [(cond.key, "high" if matched else "low")]
+    if isinstance(cond, AtMost):
+        return [(cond.key, "low" if matched else "high")]
+    if isinstance(cond, AllOf):
+        return [side for part in cond.parts for side in _driver_sides(part, matched)]
+    if isinstance(cond, AnyOf):
+        return _driver_sides(cond.parts[0], matched) if len(cond.parts) == 1 else []
+    if isinstance(cond, Not):
+        return _driver_sides(cond.part, not matched)
+    return []
+
+
+def _targets(recipe, row: dict, upheld: bool) -> dict[str, float]:
+    """What each noul answer that drove the verdict should have been, given the outcome.
+
+    Only the rule the journal names as having fired is consulted; a default verdict had no
+    rule, so nothing drove it. The side that fired was right when the decision was upheld
+    and wrong when it was overturned.
+    """
+    if recipe is None or recipe.policy is None:
+        return {}
+    rule_name = str(row.get("rule") or "")
+    if not rule_name or rule_name == "default":
+        return {}
+    rule = next((item for item in (*recipe.policy.rules, *recipe.policy.guards) if item.name == rule_name),
+                None)
+    if rule is None:
+        return {}
+    questions = recipe.questions
+    targets: dict[str, float] = {}
+    for key, side in _driver_sides(rule.when):
+        question = questions.get(key)
+        if question is None or question.kind != "noul":
+            continue  # a score or choice answer is not a probability to calibrate
+        targets[key] = 1.0 if (side == "high") == upheld else 0.0
+    return targets
 
 
 class Journal:
@@ -282,18 +330,30 @@ class Journal:
             conn.execute(f"DELETE FROM outcomes WHERE id IN ({marks})", doomed)
             return len(doomed)
 
-    def calibration(self) -> dict:
-        """Score each noul answer against the operator outcome (Brier, reliability, advice).
+    def calibration(self, recipes: dict | None = None) -> dict:
+        """Score the answers that drove each verdict against the outcome of that verdict.
 
-        Only decisions with a recorded ``upheld``/``overturned`` outcome count. A DENY or
-        BLOCK that was upheld means the risk question was right (answer 1); an overturned
-        one means it was wrong (answer 0). Reports overall and per-question reliability bins,
-        per-recipe and per-route accuracy, and advisory suggestions drawn from the graded
-        history.
+        Only decisions with a recorded ``upheld``/``overturned`` outcome count, and only the
+        noul answers in the matched rule's condition are scored: the rule fired because those
+        answers were on one side of a threshold, so an upheld decision means that side was
+        right and an overturned one means it was wrong. Sibling questions, score answers and
+        default verdicts did not drive anything and are not scored. ``recipes`` supplies
+        user-defined recipes by name (the CLI passes the recipes file); built-ins are found
+        by name. Reports overall and per-question reliability bins, per-recipe and per-route
+        accuracy, and advisory suggestions drawn from the graded history.
         """
+        from .recipes import get as get_recipe
         outcomes = self.outcomes()
+        known: dict[str, object] = {}
+
+        def _recipe(name: str):
+            if name not in known:
+                found = (recipes or {}).get(name)
+                known[name] = found if found is not None else get_recipe(name)
+            return known[name]
+
         samples: list[tuple[str, float, float]] = []
-        recipes: dict[str, dict] = {}
+        recipes_table: dict[str, dict] = {}
         routes: dict[str, dict] = {}
         graded_ids: set[str] = set()
         for row in self.rows():
@@ -302,10 +362,10 @@ class Journal:
             if outcome not in OUTCOMES:
                 continue
             graded_ids.add(str(decision_id))
-            truth = 1.0 if outcome == "upheld" else 0.0
-            recipe = str(row.get("recipe") or "manual")
-            entry = recipes.setdefault(recipe, {"graded": 0, "upheld": 0, "overturned": 0,
-                                                "samples": 0, "brier_sum": 0.0})
+            recipe_name = str(row.get("recipe") or "manual")
+            targets = _targets(_recipe(recipe_name), row, outcome == "upheld")
+            entry = recipes_table.setdefault(recipe_name, {"graded": 0, "upheld": 0, "overturned": 0,
+                                                           "samples": 0, "brier_sum": 0.0})
             entry["graded"] += 1
             entry[outcome] += 1
             route = f"{row.get('provider') or '-'}:{row.get('model') or '-'}"
@@ -314,15 +374,16 @@ class Journal:
             route_entry["graded"] += 1
             route_entry[outcome] += 1
             for qid, value in (row.get("answers") or {}).items():
-                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                target = targets.get(qid)
+                if target is None or isinstance(value, bool) or not isinstance(value, (int, float)):
                     continue
                 if not 0.0 <= float(value) <= 1.0:
                     continue
-                samples.append((str(qid), float(value), truth))
+                samples.append((str(qid), float(value), float(target)))
                 entry["samples"] += 1
-                entry["brier_sum"] += (float(value) - truth) ** 2
+                entry["brier_sum"] += (float(value) - target) ** 2
                 route_entry["samples"] += 1
-                route_entry["brier_sum"] += (float(value) - truth) ** 2
+                route_entry["brier_sum"] += (float(value) - target) ** 2
 
         def _finish(table: dict[str, dict]) -> None:
             for item in table.values():
@@ -332,7 +393,7 @@ class Journal:
                                  if item["samples"] else None)
                 item.pop("brier_sum", None)
 
-        _finish(recipes)
+        _finish(recipes_table)
         _finish(routes)
         per_question: dict[str, dict] = {}
         bins = {f"{low / 10:.1f}-{(low + 1) / 10:.1f}": {"n": 0, "sum_p": 0.0, "sum_y": 0.0}
@@ -393,7 +454,7 @@ class Journal:
                     suggestions.append(
                         f"{qid}: upheld decisions scored lower ({up:.2f}) than overturned "
                         f"({down:.2f}); check whether the rule using it fires early")
-        for recipe, entry in sorted(recipes.items()):
+        for recipe, entry in sorted(recipes_table.items()):
             if (entry["graded"] >= 4 and entry["uphold_rate"] is not None
                     and entry["uphold_rate"] < 0.6):
                 suggestions.append(
@@ -404,7 +465,10 @@ class Journal:
         return {"graded_decisions": len(graded_ids),
                 "samples": count,
                 "brier": round(total / count, 4) if count else None,
-                "per_recipe": dict(sorted(recipes.items())),
+                "note": ("scored the answers that drove the verdict (the matched rule's noul "
+                         "conditions); other answers, score questions and default verdicts are "
+                         "not scored"),
+                "per_recipe": dict(sorted(recipes_table.items())),
                 "per_question": dict(sorted(per_question.items())),
                 "by_route": dict(sorted(routes.items())),
                 "reliability": reliability,

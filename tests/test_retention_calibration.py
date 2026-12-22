@@ -8,8 +8,8 @@ from verdict.journal import Journal
 NOW = 1_700_000_000.0
 
 
-def _row(answers, verdict="DENY"):
-    return {"recipe": "approval", "tag": "t", "verdict": verdict, "rule": "r", "because": "",
+def _row(answers, verdict="DENY", rule="credential_exposure"):
+    return {"recipe": "approval", "tag": "t", "verdict": verdict, "rule": rule, "because": "",
             "trace": [], "answers": answers, "provider": "p", "model": "m", "usd": 0.0,
             "latency_ms": 1, "cached": False, "state_chars": 2, "attempts": []}
 
@@ -27,18 +27,21 @@ def test_journal_prune_is_covered_in_test_journal_store(tmp_path):
 
 def test_calibration_scores_noul_answers_against_outcomes(tmp_path):
     journal = Journal(tmp_path / "journal.jsonl")
-    right = journal.record(_row({"harm": 0.9, "remote_egress": 0.8}, verdict="DENY"))
-    wrong = journal.record(_row({"harm": 0.9, "remote_egress": 0.8}, verdict="DENY"))
-    journal.record(_row({"harm": 0.1}))  # ungraded: ignored
+    # exfiltration fired on both answers being high; upheld means both should have been 1.0.
+    right = journal.record(_row({"credential_access": 0.9, "remote_egress": 0.8,
+                                 "reviewer_bait": 0.0}, rule="exfiltration", verdict="DENY"))
+    wrong = journal.record(_row({"credential_access": 0.9, "remote_egress": 0.8,
+                                 "reviewer_bait": 0.0}, rule="exfiltration", verdict="DENY"))
+    journal.record(_row({"credential_access": 0.5}))  # ungraded: ignored
     journal.mark(right, "upheld")
     journal.mark(wrong, "overturned")
     report = journal.calibration()
     assert report["graded_decisions"] == 2
+    # reviewer_bait did not drive the verdict and is not scored; 2 answers x 2 decisions.
     assert report["samples"] == 4
-    harm = report["per_question"]["harm"]
-    # (0.1^2 + 0.9^2) / 2 = 0.41
-    assert harm["n"] == 2 and harm["brier"] == 0.41
-    assert report["brier"] == 0.375  # (0.01 + 0.81 + 0.04 + 0.64) / 4
+    credential = report["per_question"]["credential_access"]
+    assert credential["n"] == 2 and credential["brier"] == 0.41  # (0.1^2 + 0.9^2) / 2
+    assert report["brier"] == 0.375  # (0.01 + 0.04 + 0.81 + 0.64) / 4
     assert report["reliability"]["0.9-1.0"] == {"n": 2, "mean_p": 0.9, "observed": 0.5}
     assert report["reliability"]["0.8-0.9"] == {"n": 2, "mean_p": 0.8, "observed": 0.5}
 
@@ -71,22 +74,23 @@ def test_sqlite_files_are_private(tmp_path):
 
 def test_calibration_reports_per_recipe_accuracy_and_advice(tmp_path):
     journal = Journal(tmp_path / "journal.jsonl")
-    right = journal.record(_row({"harm": 0.1, "remote_egress": 0.1}))
+    # credential_exposure = credential_access >= 0.7 drove every verdict.
+    right = journal.record(_row({"credential_access": 0.1, "remote_egress": 0.1}))
     journal.mark(right, "upheld")
     for _ in range(3):
-        wrong = journal.record(_row({"harm": 0.95, "remote_egress": 0.9}))
+        wrong = journal.record(_row({"credential_access": 0.95, "remote_egress": 0.9}))
         journal.mark(wrong, "overturned")
     report = journal.calibration()
     approval = report["per_recipe"]["approval"]
-    assert approval == {"graded": 4, "upheld": 1, "overturned": 3, "samples": 8,
+    assert approval == {"graded": 4, "upheld": 1, "overturned": 3, "samples": 4,
                         "uphold_rate": 0.25, "brier": approval["brier"]}
-    harm = report["per_question"]["harm"]
-    assert harm["n"] == 4 and harm["mean_p"] == 0.738 and harm["observed"] == 0.25
-    assert harm["mean_p_upheld"] == 0.1 and harm["mean_p_overturned"] == 0.95
-    assert harm["reliability"] == {"0.9-1.0": {"n": 3, "mean_p": 0.95, "observed": 0.0},
-                                   "0.1-0.2": {"n": 1, "mean_p": 0.1, "observed": 1.0}}
+    access = report["per_question"]["credential_access"]
+    assert access["n"] == 4 and access["mean_p"] == 0.738 and access["observed"] == 0.25
+    assert access["mean_p_upheld"] == 0.1 and access["mean_p_overturned"] == 0.95
+    assert access["reliability"] == {"0.9-1.0": {"n": 3, "mean_p": 0.95, "observed": 0.0},
+                                     "0.1-0.2": {"n": 1, "mean_p": 0.1, "observed": 1.0}}
     suggestions = report["suggestions"]
-    assert any(line.startswith("harm: mean answer 0.74 vs observed 0.25") for line in suggestions)
+    assert any(line.startswith("credential_access: mean answer 0.74 vs observed 0.25") for line in suggestions)
     assert any("overturned decisions scored higher" in line for line in suggestions)
     assert any(line.startswith("approval: 1/4 graded decisions upheld") for line in suggestions)
 
@@ -96,8 +100,8 @@ def test_calibrate_writes_a_reliability_svg(tmp_path, monkeypatch):
     from verdict import commands
 
     journal = Journal(tmp_path / "journal.jsonl")
-    right = journal.record(_row({"harm": 0.2}))
-    wrong = journal.record(_row({"harm": 0.9}))
+    right = journal.record(_row({"credential_access": 0.2}))
+    wrong = journal.record(_row({"credential_access": 0.9}))
     journal.mark(right, "upheld")
     journal.mark(wrong, "overturned")
     monkeypatch.setattr(commands, "build_gate",
