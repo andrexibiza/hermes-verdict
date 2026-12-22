@@ -60,8 +60,24 @@ def gate(ctx, state, *, gate_factory=None, state_store=None, force_after: int = 
             store.set(key, skips)
         return {"wakeAgent": False, "reason": "nothing_new", "p": probability, "job": key}
     except Exception as exc:
-        # Fail closed: an unreviewed run does not happen. A warning, not a debug line,
-        # because a silent skip and a healthy skip must be distinguishable in the logs.
+        # Fail closed: an unreviewed run does not happen. But a gate that is broken (bad key,
+        # dead provider) must not silence the job forever: errors count toward the same
+        # forced wake as repeated skips. A warning, not a debug line, because a silent skip
+        # and a healthy skip must be distinguishable in the logs.
         logger.warning("verdict cron gate: failing closed, skipping this run (%s: %s)",
                        type(exc).__name__, exc)
-        return {"wakeAgent": False, "reason": "fail_closed", "job": key}
+        error = f"{type(exc).__name__}: {exc}"
+        skips += 1
+        if force_after > 0 and skips >= force_after:
+            try:
+                if store is not None:
+                    store.set(key, 0)
+            except Exception:
+                pass
+            return {"wakeAgent": True, "reason": "forced_after_errors", "p": 0.0, "job": key, "error": error}
+        try:
+            if store is not None:
+                store.set(key, skips)
+        except Exception:
+            pass
+        return {"wakeAgent": False, "reason": "fail_closed", "job": key, "error": error}

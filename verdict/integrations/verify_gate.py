@@ -16,6 +16,7 @@ import logging
 from ..recipes import DONE_CHECK
 from ..runtime import build_gate
 from ..settings import Settings
+from ..text import window
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +43,12 @@ def make_hook(ctx, *, gate_factory=None):
             if not str(final_response or "").strip() or not changed_paths:
                 return None  # nothing edited and claimed: nothing to verify
             gate = gate_factory() if gate_factory else build_gate(ctx)
+            # The verification evidence — a test run, a check — usually closes the reply;
+            # keep the head and the tail so a closing "12 passed" is never cut off.
+            shown, truncated = window(final_response, settings.verify_gate_chars)
             decision = gate.run("done_check", {
-                "response": str(final_response)[: max(200, settings.verify_gate_chars)],
+                "response": shown,
+                "response_truncated": truncated,
                 "changed_paths": [str(path) for path in list(changed_paths)[:50]],
                 "attempt": int(attempt or 0),
             }, tag="verify_gate")

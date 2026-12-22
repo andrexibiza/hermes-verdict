@@ -19,6 +19,7 @@ import time
 from ..recipes import GROUNDING
 from ..runtime import build_gate
 from ..settings import Settings
+from ..text import window
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,8 @@ class TurnResults:
         with self._lock:
             self._expire()
             bucket = self._turns.setdefault(key, [])
-            bucket.append({"tool": str(tool_name or ""), "result": str(result or "")[: max(100, limit)]})
+            shown, _ = window(str(result or ""), max(100, limit))
+            bucket.append({"tool": str(tool_name or ""), "result": shown})
             if len(bucket) > self.max_results:
                 del bucket[:-self.max_results]
             self._stamps[key] = self._now()

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.8.2 — 2026-12-22
+
+Fixes from a second review of 0.8.1 (each reproduced with a failing test before the fix).
+
+- **Long outputs are judged by head and tail, not by head alone.** A shared `window` helper
+  keeps the beginning and the end of a text within its limit and marks the cut in the text.
+  The post-tool review (2,000 chars) used to miss a traceback under a long log; the completion
+  check (6,000 chars) could cut off a closing "12 passed" and nudge falsely; the grounding
+  check kept only the first 1,500 characters of each tool result. All three now send head and
+  tail, and the post-tool and completion states record `*_truncated`.
+- **A broken cron gate can no longer silence a job.** Errors did not count toward the forced
+  wake after repeated skips, so a bad key produced zero wakes forever. Errors now share the
+  skip counter: after `forced_after` (5) consecutive skips *or errors* the job wakes with
+  `reason: "forced_after_errors"` and the error in the result.
+- **A billed response the gate cannot read is paid for.** On HTTP 200 with a malformed body,
+  the budget hold was released and no cost recorded. The hold is now settled at the usage the
+  response reports, or at its size (bytes / 4 tokens) when it reports none; the attempt
+  carries `billed_usd`. Network errors and non-200 responses are still never charged.
+
 ## 0.8.1 — 2026-12-22
 
 Fixes from a code review of 0.8.0 (all reproduced with stub models before the fix).

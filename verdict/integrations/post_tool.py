@@ -11,6 +11,7 @@ import logging
 
 from ..runtime import build_gate
 from ..settings import Settings
+from ..text import window
 
 logger = logging.getLogger(__name__)
 _SKIP_TOOLS = {"decide"}
@@ -41,13 +42,16 @@ def make_hook(ctx, *, gate_factory=None):
             return None
         try:
             gate = gate_factory() if gate_factory else build_gate(ctx)
+            # Errors at the end of a long output matter most; keep the head and the tail.
+            shown, truncated = window(result, settings.posttool_review_chars)
             state = {
                 "tool": tool_name,
                 "arguments": args or {},
                 "status": status or "",
                 "error_type": error_type or "",
                 "error_message": error_message or "",
-                "result": result[: max(200, int(settings.posttool_review_chars))],
+                "result": shown,
+                "result_truncated": truncated,
             }
             decision = gate.run("tool_result", state, tag="tool_result")
             outcome = decision.outcome

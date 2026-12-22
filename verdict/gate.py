@@ -104,7 +104,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.1",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.2",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
@@ -244,6 +244,16 @@ class Gate:
         blob = json.dumps(state, sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
+    def _pay_for_unreadable(self, hold, *, route, recipe: str, tokens: int, elapsed_ms: int, tag: str) -> None:
+        """Settle a hold for a 200 response the gate could not read: the provider may bill it."""
+        usd = max(1, int(tokens)) * route.price_per_token
+        try:
+            self.purse.settle(hold, provider=route.name, model=route.model, recipe=recipe,
+                              usd=usd, tokens_in=max(1, int(tokens)), tokens_out=0,
+                              latency_ms=int(elapsed_ms), now=self._now(), tag=tag)
+        except Exception as exc:  # the ledger must never mask the provider error
+            logger.debug("verdict: could not settle unreadable response hold %s: %s", hold, exc)
+
     def _execute(self, brief: Brief, *, recipe: Recipe | None, context: Mapping, tag: str,
                  dry_run: bool, use_cache: bool, model: str) -> Decision:
         settings = self.settings
@@ -317,6 +327,7 @@ class Gate:
                                       utc_offset_hours=settings.cap_utc_offset_hours,
                                       now=self._now(), tag=tag)
             settled = False
+            billed_tokens = 0  # input tokens a 200 response consumed, by usage or by body size
             try:
                 headers = {"Content-Type": "application/json", "Accept": "application/json",
                            "User-Agent": f"{USER_AGENT}/{self.version}"}
@@ -345,24 +356,39 @@ class Gate:
                     attempts.append({"route": route.name, "outcome": "oversized_response"})
                     last_error = TransportError(f"{route.name}: response larger than 8 MiB", retryable=False)
                     continue
+                # The provider answered 200: it may bill for this even if we cannot read it.
+                billed_tokens = max(1, len(response.body) // 4)
                 try:
                     data = json.loads(response.body)
                 except ValueError:
                     data = None
+                if isinstance(data, Mapping) and isinstance(data.get("usage"), Mapping):
+                    try:
+                        billed_tokens = int(data["usage"].get("input_tokens") or billed_tokens)
+                    except (TypeError, ValueError):
+                        pass
                 answers = wire_module.decode(brief, route.wire, data) if data is not None else None
                 if answers is None:
                     if self.breaker is not None:
                         self.breaker.fail(route.name)
-                    attempts.append({"route": route.name, "outcome": "malformed_response"})
+                    attempts.append({"route": route.name, "outcome": "malformed_response",
+                                     "billed_usd": round(billed_tokens * route.price_per_token, 8)})
                     last_error = TransportError(f"{route.name}: response has no answers object", retryable=False)
+                    self._pay_for_unreadable(hold, route=route, recipe=recipe_name, tokens=billed_tokens,
+                                             elapsed_ms=response.elapsed_ms, tag=tag)
+                    settled = True
                     continue
                 try:
                     reading = Reading.from_wire(brief, answers)
                 except ReadingError as exc:
                     if self.breaker is not None:
                         self.breaker.fail(route.name)
-                    attempts.append({"route": route.name, "outcome": "malformed_answers", "detail": str(exc)})
+                    attempts.append({"route": route.name, "outcome": "malformed_answers", "detail": str(exc),
+                                     "billed_usd": round(billed_tokens * route.price_per_token, 8)})
                     last_error = TransportError(f"{route.name}: {exc}", retryable=False)
+                    self._pay_for_unreadable(hold, route=route, recipe=recipe_name, tokens=billed_tokens,
+                                             elapsed_ms=response.elapsed_ms, tag=tag)
+                    settled = True
                     continue
 
                 usage = data.get("usage") if isinstance(data.get("usage"), Mapping) else {}
