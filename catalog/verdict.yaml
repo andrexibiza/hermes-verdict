@@ -1,6 +1,6 @@
 name: verdict
 repo: https://github.com/andrexibiza/hermes-verdict
-sha: 34243f96069c12a524c205a7b3647136663b2a5f
+sha: c453503e72be827419ce3b4d90d2d08e07eb6dc6
 title: verdict — decision models for approvals, gates, files and knowledge graphs
 description: >-
   One decision-model layer for Hermes: typed questions (noul, choice, score) answered with
@@ -34,7 +34,7 @@ tier: community
 category: tools
 requires_hermes: ">=0.23"
 docs_url: https://github.com/andrexibiza/hermes-verdict#readme
-image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/34243f96069c12a524c205a7b3647136663b2a5f/assets/banner.png
+image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/c453503e72be827419ce3b4d90d2d08e07eb6dc6/assets/banner.png
 version: "0.8.9"
 platforms: []
 capabilities:
