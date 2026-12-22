@@ -68,6 +68,9 @@ policy decides.
   KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file.
 - `recipe: "tool_result"` with `state = {"tool", "arguments", "result", ...}` returns `flag` or
   `ok`; it powers the opt-in post-tool review.
+- `recipe: "memory_gate"` with `state = {"proposal": "...", "existing": "..."}` returns
+  `STORE` / `SKIP` / `BLOCK` / `CONFLICT` / `REVIEW`; it powers the opt-in memory-write gate
+  (`memory_gate: shadow|block`).
 - Knowledge graph: `recipe: "kg_type"` with `state = {"item": {...}, "kind": "entity"|"relation", "types": {...}}`
   picks a type from your ontology (or `NEW_TYPE`); `recipe: "kg_ingest"` with
   `state = {"item", "scope", "source", "existing"}` returns ADD / SKIP / QUARANTINE / REVIEW;
@@ -95,8 +98,10 @@ extraction model sounded confident; a `REVIEW` or `CONFLICT` is a question for a
 Users can add their own recipes in `$HERMES_HOME/verdict/recipes.yaml` (or the path in
 `recipes_file`): questions in wire form, rules with `when` conditions (`at_least`, `at_most`,
 `equals`, `is_set`, `all`, `any`, `not`), a `default` verdict and optional `guards`. List them
-with `hermes verdict recipes`; simulate a policy with `hermes verdict try <recipe> state.json
---answers answers.json`.
+with `hermes verdict recipes`, validate the file with `hermes verdict recipes --validate`, and
+simulate a policy with `hermes verdict try <recipe> state.json --answers answers.json`. Worked
+examples — including a custom KG entity-resolution recipe and a custom post-tool check — are in
+`examples/` in the plugin directory.
 
 ## Reading the result
 
@@ -104,8 +109,10 @@ with `hermes verdict recipes`; simulate a policy with `hermes verdict try <recip
 explains it, and `decision.trace` lists every rule tested with its values. `hermes verdict
 explain <id>` prints the same trace for a past decision; `hermes verdict stats` shows spend,
 cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded answers against
-marked outcomes (Brier score and a reliability table per question) so thresholds can be tuned
-from evidence instead of guesses.
+marked outcomes (Brier score, reliability bins per question, per-recipe accuracy and advisory
+suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned from
+evidence instead of guesses. `hermes verdict sweep files <dir>` runs `file_cleanup` over old
+files for a cleanup digest.
 
 ## Providers and limits
 

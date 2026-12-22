@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0 — 2026-12-22
+
+- **Memory gate**: the `memory_gate` recipe (STORE / SKIP / BLOCK / CONFLICT / REVIEW) and an
+  opt-in `pre_tool_call` hook over Hermes's built-in `memory` tool (`memory_gate: off|shadow|block`,
+  `memory_gate_chars`). In `block` mode it stops sensitive or conflicting writes; removals and
+  reads are never gated; the hook fails open.
+- **Sweep**: `hermes verdict sweep files <dir> [-n N] [--min-age-days D] [--recursive] [--short]`
+  runs `file_cleanup` over the largest old files for a cron-ready cleanup digest.
+- **Calibration feedback**: `calibrate` now reports per-recipe accuracy (graded, upheld,
+  overturned, uphold rate, Brier), per-question reliability bins and mean answers split by
+  outcome, and advisory suggestions; `calibrate --svg cal.svg` writes a reliability diagram.
+- **Recipe validation**: `hermes verdict recipes --validate` checks the user recipes file.
+- **Worked examples**: `examples/recipes.yaml` (refund triage, a custom KG entity-resolution
+  recipe, a custom post-tool check) with state files and a README.
+- 270 tests.
+
 ## 0.5.0 — 2026-12-21
 
 - **Knowledge-graph recipes**: `kg_type` (ontology type from the types you pass), `kg_ingest`

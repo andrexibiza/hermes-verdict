@@ -7,7 +7,7 @@ from verdict.errors import SpecError
 from verdict.policy import (Policy, Rule, all_of, any_of, at_least, at_most, condition_from_dict,
                             condition_to_dict, equals, is_set, not_, policy_to_dict)
 from verdict.recipes import Recipe, get, load_user_recipes, recipe_from_dict
-from verdict.schema import Brief, Question
+from verdict.schema import Brief, Question, Reading
 from support import FakeCtx, build_gate, ok, settings
 
 SIMPLE = {
@@ -140,3 +140,17 @@ def test_tool_runs_a_user_recipe(tmp_path):
     handler = tool.make_handler(FakeCtx(), gate_factory=lambda: h.gate)
     out = json.loads(handler({"state": {"message": "unacceptable"}, "recipe": "triage"}))
     assert out["decision"]["verdict"] == "ESCALATE"
+
+
+def test_shipped_examples_load_and_validate():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    loaded = load_user_recipes(root / "examples" / "recipes.yaml")
+    assert set(loaded) == {"refund_triage", "kg_entity_resolution", "tool_output_check"}
+    for recipe in loaded.values():
+        assert recipe.policy is not None and recipe.questions
+    resolution = loaded["kg_entity_resolution"]
+    brief = Brief.build({"node_a": {}, "node_b": {}}, resolution.ask({"node_a": {}, "node_b": {}}))
+    reading = Reading.from_wire(brief, {"same_entity": {"noul": 0.95}, "same_domain": {"noul": 0.9},
+                                        "conflict": {"noul": 0.05}})
+    assert resolution.conclude(reading).verdict == "MERGE"

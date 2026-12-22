@@ -116,52 +116,117 @@ class Journal:
         return len(rows) - len(kept)
 
     def calibration(self) -> dict:
-        """Score each noul answer against the operator outcome (Brier + reliability bins).
+        """Score each noul answer against the operator outcome (Brier, reliability, advice).
 
         Only decisions with a recorded ``upheld``/``overturned`` outcome count. A DENY or
         BLOCK that was upheld means the risk question was right (answer 1); an overturned
-        one means it was wrong (answer 0). ``noul`` answers are probabilities, so the
-        squared error is well defined per answer.
+        one means it was wrong (answer 0). Reports overall and per-question reliability bins,
+        per-recipe accuracy, and advisory suggestions drawn from the graded history.
         """
         outcomes = self.outcomes()
         samples: list[tuple[str, float, float]] = []
+        recipes: dict[str, dict] = {}
+        graded_ids: set[str] = set()
         for row in self.rows():
             decision_id = row.get("id")
             outcome = outcomes.get(str(decision_id))
             if outcome not in OUTCOMES:
                 continue
+            graded_ids.add(str(decision_id))
             truth = 1.0 if outcome == "upheld" else 0.0
+            recipe = str(row.get("recipe") or "manual")
+            entry = recipes.setdefault(recipe, {"graded": 0, "upheld": 0, "overturned": 0,
+                                                "samples": 0, "brier_sum": 0.0})
+            entry["graded"] += 1
+            entry[outcome] += 1
             for qid, value in (row.get("answers") or {}).items():
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
                     continue
                 if not 0.0 <= float(value) <= 1.0:
                     continue
                 samples.append((str(qid), float(value), truth))
+                entry["samples"] += 1
+                entry["brier_sum"] += (float(value) - truth) ** 2
+        for entry in recipes.values():
+            entry["uphold_rate"] = (round(entry["upheld"] / entry["graded"], 3)
+                                    if entry["graded"] else None)
+            entry["brier"] = (round(entry["brier_sum"] / entry["samples"], 4)
+                              if entry["samples"] else None)
+            entry.pop("brier_sum")
         per_question: dict[str, dict] = {}
         bins = {f"{low / 10:.1f}-{(low + 1) / 10:.1f}": {"n": 0, "sum_p": 0.0, "sum_y": 0.0}
                 for low in range(10)}
         for qid, p, y in samples:
-            entry = per_question.setdefault(qid, {"n": 0, "brier_sum": 0.0})
+            entry = per_question.setdefault(qid, {"n": 0, "brier_sum": 0.0, "sum_p": 0.0,
+                                                  "sum_y": 0.0, "p_upheld": [], "p_overturned": [],
+                                                  "bins": {}})
             entry["n"] += 1
             entry["brier_sum"] += (p - y) ** 2
-            bucket = bins[f"{min(9, int(p * 10)) / 10:.1f}-{(min(9, int(p * 10)) + 1) / 10:.1f}"]
+            entry["sum_p"] += p
+            entry["sum_y"] += y
+            entry["p_upheld" if y else "p_overturned"].append(p)
+            name = f"{min(9, int(p * 10)) / 10:.1f}-{(min(9, int(p * 10)) + 1) / 10:.1f}"
+            bucket = bins[name]
             bucket["n"] += 1
             bucket["sum_p"] += p
             bucket["sum_y"] += y
+            qbin = entry["bins"].setdefault(name, {"n": 0, "sum_p": 0.0, "sum_y": 0.0})
+            qbin["n"] += 1
+            qbin["sum_p"] += p
+            qbin["sum_y"] += y
         for entry in per_question.values():
-            entry["brier"] = round(entry.pop("brier_sum") / entry["n"], 4)
+            n = entry["n"]
+            up, down = entry.pop("p_upheld"), entry.pop("p_overturned")
+            qbins = entry.pop("bins")
+            entry["brier"] = round(entry.pop("brier_sum") / n, 4)
+            entry["mean_p"] = round(entry["sum_p"] / n, 3)
+            entry["observed"] = round(entry["sum_y"] / n, 3)
+            entry["mean_p_upheld"] = round(sum(up) / len(up), 3) if up else None
+            entry["mean_p_overturned"] = round(sum(down) / len(down), 3) if down else None
+            entry.pop("sum_p")
+            entry.pop("sum_y")
+            entry["reliability"] = {
+                name: {"n": b["n"],
+                       "mean_p": round(b["sum_p"] / b["n"], 3),
+                       "observed": round(b["sum_y"] / b["n"], 3)}
+                for name, b in qbins.items() if b["n"]}
         reliability = {name: {"n": b["n"],
                               "mean_p": round(b["sum_p"] / b["n"], 3) if b["n"] else None,
                               "observed": round(b["sum_y"] / b["n"], 3) if b["n"] else None}
                        for name, b in bins.items() if b["n"]}
+        suggestions: list[str] = []
+        for qid, entry in sorted(per_question.items()):
+            n = entry["n"]
+            if n >= 4 and abs(entry["mean_p"] - entry["observed"]) >= 0.2:
+                direction = "overconfident" if entry["mean_p"] > entry["observed"] else "underconfident"
+                suggestions.append(
+                    f"{qid}: mean answer {entry['mean_p']:.2f} vs observed {entry['observed']:.2f} "
+                    f"over {n} graded decisions ({direction})")
+            up, down = entry["mean_p_upheld"], entry["mean_p_overturned"]
+            if n >= 4 and up is not None and down is not None:
+                if down >= 0.7 and down - up >= 0.2:
+                    suggestions.append(
+                        f"{qid}: overturned decisions scored higher ({down:.2f}) than upheld "
+                        f"({up:.2f}); check whether the rule using it fires late")
+                elif up <= 0.3 and up + 0.2 <= down:
+                    suggestions.append(
+                        f"{qid}: upheld decisions scored lower ({up:.2f}) than overturned "
+                        f"({down:.2f}); check whether the rule using it fires early")
+        for recipe, entry in sorted(recipes.items()):
+            if (entry["graded"] >= 4 and entry["uphold_rate"] is not None
+                    and entry["uphold_rate"] < 0.6):
+                suggestions.append(
+                    f"{recipe}: {entry['upheld']}/{entry['graded']} graded decisions upheld "
+                    f"({entry['uphold_rate']:.0%}); review its thresholds")
         total = sum(e["brier"] * e["n"] for e in per_question.values())
         count = sum(e["n"] for e in per_question.values())
-        return {"graded_decisions": len({row.get("id") for row in self.rows()
-                                         if outcomes.get(str(row.get("id"))) in OUTCOMES}),
+        return {"graded_decisions": len(graded_ids),
                 "samples": count,
                 "brier": round(total / count, 4) if count else None,
+                "per_recipe": dict(sorted(recipes.items())),
                 "per_question": dict(sorted(per_question.items())),
-                "reliability": reliability}
+                "reliability": reliability,
+                "suggestions": suggestions[:12]}
 
     def stats(self) -> dict:
         rows = self.rows()

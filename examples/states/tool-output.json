@@ -1,0 +1,8 @@
+{
+  "tool": "terminal",
+  "arguments": {"command": "gti status"},
+  "status": "error",
+  "error_type": "nonzero_exit",
+  "error_message": "command not found: gti",
+  "result": "{\"error\": \"command not found: gti\", \"exit_code\": 127}"
+}

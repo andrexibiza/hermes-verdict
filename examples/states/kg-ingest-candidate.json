@@ -1,0 +1,11 @@
+{
+  "item": {
+    "subject": "Axl Ibiza",
+    "predicate": "contributed_to",
+    "object": "hermes-verdict",
+    "detail": "Axl Ibiza is the author of the hermes-verdict Hermes plugin"
+  },
+  "scope": "Hermes Agent plugins, contributors and repositories",
+  "source": "The repository github.com/andrexibiza/hermes-verdict is authored by Axl Ibiza (andrexibiza); its README describes it as a decision-model plugin for Hermes.",
+  "existing": []
+}

@@ -8,13 +8,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .endpoints import CATALOG, resolve_chain
-from .recipes import KG_TASKS, all_recipes, get as get_recipe, load_user_recipes
+from .recipes import (KG_TASKS, all_recipes, default_recipes_file, get as get_recipe,
+                      load_user_recipes)
 from .runtime import VERSION, build_gate
 from .schema import Brief, Question, Reading
 from .settings import Settings
 
-ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "log",
-           "explain", "outcome", "stats", "calibrate", "cache", "prune", "approval-test",
+ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "sweep",
+           "log", "explain", "outcome", "stats", "calibrate", "cache", "prune", "approval-test",
            "gate-cron")
 
 
@@ -95,19 +96,23 @@ def probe_text(ctx, text: str) -> str:
         return json.dumps({"error": str(exc)})
 
 
-def recipes_text(ctx) -> str:
+def recipes_text(ctx, validate: bool = False) -> str:
     try:
         settings = Settings.from_ctx(ctx)
         user = load_user_recipes(settings.recipes_file or None)
+        total = all_recipes(settings.recipes_file or None)
+        if validate:
+            path = settings.recipes_file or str(default_recipes_file())
+            return f"recipes ok: {len(total) - len(user)} built-in, {len(user)} user ({path})"
         lines = []
-        for name, recipe in sorted(all_recipes(settings.recipes_file or None).items()):
+        for name, recipe in sorted(total.items()):
             policy = recipe.policy
             lines.append(f"{name} [{'user' if name in user else 'builtin'}] "
                          f"rules={len(policy.rules) if policy else 0} "
                          f"policy={policy.name if policy else '-'}")
         return "\n".join(lines)
     except Exception as exc:
-        return f"verdict: {exc}"
+        return f"recipes error: {exc}" if validate else f"verdict: {exc}"
 
 
 def _load_answers(answers) -> dict:
@@ -237,6 +242,58 @@ def graph_text(ctx, text: str, short: bool = False) -> str:
         return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
 
+def _sweep_candidates(root: Path, *, limit: int, min_age_days: int,
+                      recursive: bool = False) -> list[Path]:
+    now = time.time()
+    found: list[tuple[int, float, Path]] = []
+    try:
+        iterator = root.rglob("*") if recursive else root.iterdir()
+    except OSError:
+        return []
+    for entry in iterator:
+        try:
+            if not entry.is_file() or entry.name.startswith("."):
+                continue
+            stat = entry.stat()
+        except OSError:
+            continue
+        age_days = (now - stat.st_mtime) / 86400
+        if age_days >= max(0, min_age_days):
+            found.append((stat.st_size, -stat.st_mtime, entry))
+    found.sort(reverse=True)
+    return [path for _, _, path in found[: max(1, limit)]]
+
+
+def sweep_text(ctx, text: str, *, short: bool = False, limit: int = 20,
+               min_age_days: int = 30, recursive: bool = False) -> str:
+    """Suggest cleanup decisions for old files in a directory (one file_cleanup call each)."""
+    parts = (text or "").strip().split()
+    if not parts or parts[0] != "files" or len(parts) < 2:
+        return ("usage: hermes verdict sweep files <dir> [-n N] [--min-age-days D] "
+                "[--recursive] [--short]")
+    root = Path(parts[1]).expanduser()
+    if not root.is_dir():
+        return _dump({"error": f"not a directory: {root}"})
+    candidates = _sweep_candidates(root, limit=limit, min_age_days=min_age_days,
+                                   recursive=recursive)
+    results = []
+    try:
+        gate = build_gate(ctx) if candidates else None
+        for path in candidates:
+            facts = _file_facts(path)
+            payload = gate.run("file_cleanup", {"file": facts}, tag="sweep:files").as_dict()
+            item = {"file": {"name": path.name, "size_bytes": facts["size_bytes"],
+                             "age_days": facts["age_days"]}}
+            if short:
+                item.update(_brief_decision(payload))
+            else:
+                item["decision"] = payload
+            results.append(item)
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+    return _dump({"directory": str(root), "candidates": len(results), "results": results})
+
+
 def log_text(ctx, limit: int = 20) -> str:
     try:
         rows = build_gate(ctx).journal.tail(limit)
@@ -298,13 +355,93 @@ def stats_text(ctx) -> str:
         return json.dumps({"error": str(exc)})
 
 
-def calibrate_text(ctx) -> str:
+def _reliability_svg(report: dict) -> str:
+    bins = report.get("reliability") or {}
+    width, height, left, top, size = 720, 460, 70, 56, 340
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" font-family="ui-sans-serif, system-ui, sans-serif">',
+        f'<rect width="{width}" height="{height}" fill="#0b1020"/>',
+        f'<text x="{left}" y="28" fill="#E8ECF8" font-size="16" font-weight="600">'
+        'Reliability — predicted vs observed</text>',
+        f'<text x="{left}" y="44" fill="#8B9AB8" font-size="11">'
+        f'n = {report.get("samples", 0)} graded answers · Brier {report.get("brier")}</text>',
+    ]
+    for i in range(11):
+        v = i / 10
+        x = left + v * size
+        y = top + size - v * size
+        parts.append(f'<line x1="{x:.1f}" y1="{top}" x2="{x:.1f}" y2="{top + size}" '
+                     'stroke="#1E293B" stroke-width="1"/>')
+        parts.append(f'<line x1="{left}" y1="{y:.1f}" x2="{left + size}" y2="{y:.1f}" '
+                     'stroke="#1E293B" stroke-width="1"/>')
+    parts.append(f'<line x1="{left}" y1="{top + size}" x2="{left + size}" y2="{top}" '
+                 'stroke="#475569" stroke-width="1.5" stroke-dasharray="4 4"/>')
+    for i in range(0, 11, 2):
+        v = i / 10
+        parts.append(f'<text x="{left + v * size:.1f}" y="{top + size + 18}" fill="#64748B" '
+                     f'font-size="10" text-anchor="middle">{v:.1f}</text>')
+        parts.append(f'<text x="{left - 8}" y="{top + size - v * size + 3:.1f}" fill="#64748B" '
+                     f'font-size="10" text-anchor="end">{v:.1f}</text>')
+    parts.append(f'<text x="{left + size / 2}" y="{top + size + 38}" fill="#94A3B8" '
+                 'font-size="11" text-anchor="middle">mean predicted probability</text>')
+    parts.append(f'<text x="18" y="{top + size / 2}" fill="#94A3B8" font-size="11" '
+                 f'text-anchor="middle" transform="rotate(-90 18 {top + size / 2})">'
+                 'observed frequency</text>')
+    points = []
+    for bucket in bins.values():
+        if bucket.get("mean_p") is None or bucket.get("observed") is None:
+            continue
+        x = min(left + size - 12, max(left + 12, left + float(bucket["mean_p"]) * size))
+        y = min(top + size - 12, max(top + 12, top + size - float(bucket["observed"]) * size))
+        points.append((x, y, bucket))
+    if len(points) > 1:
+        joined = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in points)
+        parts.append(f'<polyline fill="none" stroke="#34D399" stroke-width="1.5" '
+                     f'opacity="0.5" points="{joined}"/>')
+    for x, y, bucket in points:
+        radius = 4 + min(10.0, (int(bucket.get("n") or 0)) ** 0.5 * 2)
+        parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" fill="#34D399" '
+                     'fill-opacity="0.25" stroke="#34D399" stroke-width="1.5"/>')
+        parts.append(f'<text x="{x:.1f}" y="{y - radius - 4:.1f}" fill="#A7F3D0" font-size="9" '
+                     f'text-anchor="middle">{bucket.get("n")}</text>')
+    sx = left + size + 60
+    parts.append(f'<text x="{sx}" y="{top}" fill="#E8ECF8" font-size="12" '
+                 'font-weight="600">Per recipe</text>')
+    y = top + 22
+    for recipe, entry in (report.get("per_recipe") or {}).items():
+        brier = entry.get("brier")
+        parts.append(f'<text x="{sx}" y="{y}" fill="#A5B4FC" font-size="11">{recipe}</text>')
+        parts.append(f'<text x="{sx}" y="{y + 14}" fill="#8B9AB8" font-size="10">'
+                     f'{entry.get("upheld", 0)}/{entry.get("graded", 0)} upheld · '
+                     f'Brier {brier if brier is not None else "-"}</text>')
+        y += 36
+    if report.get("suggestions"):
+        y += 6
+        parts.append(f'<text x="{sx}" y="{y}" fill="#E8ECF8" font-size="12" '
+                     'font-weight="600">Advisory</text>')
+        y += 18
+        for line in report["suggestions"][:5]:
+            short = line if len(line) <= 52 else line[:49] + "…"
+            short = short.replace("&", "&amp;").replace("<", "&lt;")
+            parts.append(f'<text x="{sx}" y="{y}" fill="#8B9AB8" font-size="10">{short}</text>')
+            y += 14
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def calibrate_text(ctx, svg_path: str | None = None) -> str:
     try:
         gate = build_gate(ctx)
         report = gate.journal.calibration()
         if not report["samples"]:
             return ("no graded decisions yet: mark outcomes with "
                     "`hermes verdict outcome <id> upheld|overturned`, then re-run calibrate")
+        if svg_path:
+            target = Path(svg_path).expanduser()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(_reliability_svg(report), encoding="utf-8")
+            report["svg"] = str(target)
         return _dump(report)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
@@ -386,7 +523,15 @@ def setup_cli(parser) -> None:
     parser.add_argument("--answers", default=None,
                         help="try: run the policy on this answers JSON (file or inline) instead of calling a model")
     parser.add_argument("--short", action="store_true",
-                        help="file/graph: print a compact verdict summary instead of the full JSON")
+                        help="file/graph/sweep: print a compact verdict summary instead of the full JSON")
+    parser.add_argument("--svg", default=None,
+                        help="calibrate: write a reliability-diagram SVG to this path")
+    parser.add_argument("--validate", action="store_true",
+                        help="recipes: validate the user recipes file")
+    parser.add_argument("--min-age-days", type=int, default=30,
+                        help="sweep files: only consider files at least this old")
+    parser.add_argument("--recursive", action="store_true",
+                        help="sweep files: include subdirectories")
 
 
 def make_cli(ctx):
@@ -404,11 +549,16 @@ def make_cli(ctx):
             print(try_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "-",
                            answers=getattr(args, "answers", None)))
         elif action == "recipes":
-            print(recipes_text(ctx))
+            print(recipes_text(ctx, validate=bool(getattr(args, "validate", False))))
         elif action == "file":
             print(file_text(ctx, text, short=getattr(args, "short", False)))
         elif action == "graph":
             print(graph_text(ctx, text, short=getattr(args, "short", False)))
+        elif action == "sweep":
+            print(sweep_text(ctx, text, short=getattr(args, "short", False),
+                             limit=getattr(args, "limit", 20),
+                             min_age_days=getattr(args, "min_age_days", 30),
+                             recursive=bool(getattr(args, "recursive", False))))
         elif action == "log":
             print(log_text(ctx, getattr(args, "limit", 20)))
         elif action == "explain":
@@ -419,7 +569,7 @@ def make_cli(ctx):
         elif action == "stats":
             print(stats_text(ctx))
         elif action == "calibrate":
-            print(calibrate_text(ctx))
+            print(calibrate_text(ctx, svg_path=getattr(args, "svg", None)))
         elif action == "cache":
             print(cache_text(ctx, text.strip() or "stats"))
         elif action == "prune":

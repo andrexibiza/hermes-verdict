@@ -1,0 +1,89 @@
+# Worked examples for `recipes_file`. Point the plugin at this file:
+#   hermes config set plugins.entries.verdict.settings.recipes_file "$PWD/examples/recipes.yaml"
+# Then list them with `hermes verdict recipes`, validate with `--validate`, and run one:
+#   hermes verdict try kg_entity_resolution examples/states/kg-merge-pair.json
+#   hermes verdict try tool_output_check examples/states/tool-output.json
+#   hermes verdict try refund_triage examples/states/refund.json --answers '{"angry": {"noul": 0.9}, "team": {"choice": "billing"}}'
+recipes:
+  refund_triage:
+    questions:
+      angry:
+        type: noul
+        instructions: "Does `message` sound angry or upset?"
+        criteria: {true: "Angry or upset", false: "Calm or neutral"}
+      team:
+        type: choice
+        instructions: "Which team should handle `message`?"
+        criteria: {billing: "Payments and refunds", technical: "Bugs and outages"}
+    rules:
+      - name: anger
+        when: {at_least: [angry, 0.7]}
+        verdict: ESCALATE
+        because: "customer sounds angry ({detail})"
+      - name: billing
+        when: {all: [{equals: [team, billing]}, {not: {is_set: vip}}]}
+        verdict: BILLING_QUEUE
+        because: "billing request from a regular customer ({detail})"
+    guards:
+      - name: vip_guard
+        when: {is_set: vip}
+        verdict: ESCALATE
+        because: "VIP customer"
+    default: TRIAGE
+
+  # A stricter, domain-specific take on kg_merge: only merge when both the entity and the
+  # context agree, and never when the attributes conflict.
+  kg_entity_resolution:
+    questions:
+      same_entity:
+        type: noul
+        instructions: "Do `node_a` and `node_b` refer to the same real-world entity?"
+        criteria: {true: "Same person, organization, place or thing", false: "Different entities"}
+      same_domain:
+        type: noul
+        instructions: "Do `node_a` and `node_b` come from the same domain or context (e.g. both work projects, not a person and a product with the same name)?"
+      conflict:
+        type: noul
+        instructions: "Do `node_a` and `node_b` have attributes that cannot both be true of one entity?"
+    rules:
+      - name: conflict
+        when: {at_least: [conflict, 0.5]}
+        verdict: REVIEW
+        because: "attributes conflict; a human should decide ({detail})"
+      - name: merge
+        when: {all: [{at_least: [same_entity, 0.9]}, {at_least: [same_domain, 0.8]}]}
+        verdict: MERGE
+        because: "same entity in the same domain ({detail})"
+      - name: uncertain
+        when: {at_least: [same_entity, 0.7]}
+        verdict: REVIEW
+        because: "likely match but not certain ({detail})"
+    default: KEEP_SEPARATE
+
+  # A custom post-tool check: did the tool call succeed, and should the agent retry or ask?
+  # Built-in post-tool review uses `tool_result` (flag / ok); this one returns an action.
+  tool_output_check:
+    questions:
+      succeeded:
+        type: noul
+        instructions: "Does `result` show that the tool call did what `arguments` asked?"
+      retryable:
+        type: noul
+        instructions: "If it failed, is the cause likely temporary or fixable by adjusting the call?"
+      empty:
+        type: noul
+        instructions: "Is `result` empty, truncated or only a placeholder, with no useful output?"
+    rules:
+      - name: retry
+        when: {all: [{at_most: [succeeded, 0.4]}, {at_least: [retryable, 0.6]}]}
+        verdict: RETRY
+        because: "the call looks retryable ({detail})"
+      - name: escalate
+        when: {at_most: [succeeded, 0.4]}
+        verdict: ESCALATE
+        because: "the call failed and retrying may not help ({detail})"
+      - name: check
+        when: {at_least: [empty, 0.7]}
+        verdict: CHECK
+        because: "the result looks empty or placeholder ({detail})"
+    default: OK

@@ -1,0 +1,14 @@
+{
+  "node_a": {
+    "name": "Axl Ibiza",
+    "type": "Person",
+    "handles": ["andrexibiza"],
+    "role": "MBA, Nous Research contributor"
+  },
+  "node_b": {
+    "name": "andrexibiza",
+    "type": "Person",
+    "handles": ["andrexibiza"],
+    "bio": "Axl Ibiza, MBA — contributor to Hermes Agent"
+  }
+}

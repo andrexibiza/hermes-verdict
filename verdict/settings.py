@@ -14,6 +14,7 @@ DEFAULTS = {
     "pretool_gate": "off", "pretool_gate_tools": ("terminal", "write_file", "patch"),
     "pretool_gate_fail": "closed", "journal_max_rows": 0,
     "posttool_review": "off", "posttool_review_tools": (), "posttool_review_chars": 2000,
+    "memory_gate": "off", "memory_gate_chars": 1500,
     "recipes_file": "", "approval_command_chars": 64000,
 }
 
@@ -86,6 +87,8 @@ class Settings:
     posttool_review: str
     posttool_review_tools: tuple
     posttool_review_chars: int
+    memory_gate: str
+    memory_gate_chars: int
     recipes_file: str
     approval_command_chars: int
 
@@ -98,6 +101,7 @@ class Settings:
         mapping = values or {}
         gate = str(mapping.get("pretool_gate") or "off").strip().lower()
         review = str(mapping.get("posttool_review") or "off").strip().lower()
+        memory = str(mapping.get("memory_gate") or "off").strip().lower()
         # "model" is a reserved plugin-settings root (ctx.get_config("model") raises), so the
         # setting is named model_name; accept "model" only in plain mappings (tests, callers).
         model_value = mapping.get("model_name")
@@ -136,6 +140,8 @@ class Settings:
             posttool_review=review if review in ("off", "shadow", "hint") else "off",
             posttool_review_tools=_tuple(mapping.get("posttool_review_tools"), ()),
             posttool_review_chars=_int(mapping.get("posttool_review_chars"), DEFAULTS["posttool_review_chars"]),
+            memory_gate=memory if memory in ("off", "shadow", "block") else "off",
+            memory_gate_chars=_int(mapping.get("memory_gate_chars"), DEFAULTS["memory_gate_chars"]),
             recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
         )

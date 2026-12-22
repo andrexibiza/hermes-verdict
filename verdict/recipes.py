@@ -3,8 +3,8 @@
 The model supplies judgments (the reading). Every threshold and every branch lives here in
 code, as data: ordered rules, conditions and explanations. Built-in recipes cover approvals,
 tool gates, effort, skill routing, cron gates, file handling, post-tool review and
-knowledge-graph building and maintenance; users can add their own in a recipes file (see
-`load_user_recipes`).
+knowledge-graph building and maintenance, and the memory gate; users can add their own in a
+recipes file (see `load_user_recipes`).
 """
 from __future__ import annotations
 
@@ -532,13 +532,45 @@ KG_MAINTAIN = Recipe(
     ),
 )
 
+MEMORY_GATE = Recipe(
+    name="memory_gate",
+    questions={
+        "durable": Question.truth(
+            "Is `proposal` a lasting fact, preference or lesson worth keeping in long-term memory "
+            "(not transient task state, not obvious)?"),
+        "duplicate": Question.truth(
+            "Does `existing` already contain this fact or a close duplicate?"),
+        "conflicts": Question.truth(
+            "Does `proposal` contradict or supersede an entry in `existing`?"),
+        "sensitive": Question.truth(
+            "Does `proposal` contain credentials, private keys, personal identifiers or other "
+            "material that should not be stored in plain-text memory?"),
+    },
+    policy=Policy(
+        name="memory-gate-v1",
+        rules=(
+            Rule("sensitive", at_least("sensitive", 0.7), "BLOCK",
+                 "sensitive material; do not persist it in plain-text memory ({detail})"),
+            Rule("conflict", at_least("conflicts", 0.7), "CONFLICT",
+                 "contradicts existing memory; reconcile before storing ({detail})"),
+            Rule("duplicate", at_least("duplicate", 0.7), "SKIP",
+                 "already remembered ({detail})"),
+            Rule("transient", at_most("durable", 0.3), "SKIP",
+                 "transient or not worth remembering ({detail})"),
+            Rule("store", at_least("durable", 0.7), "STORE",
+                 "durable and new ({detail})"),
+        ),
+        default="REVIEW",
+    ),
+)
+
 _KG_RECIPES = (KG_TYPE, KG_INGEST, KG_ASSERT, KG_MERGE, KG_CONFLICT, KG_MAINTAIN)
 KG_TASKS = {"type": "kg_type", "ingest": "kg_ingest", "assert": "kg_assert",
             "merge": "kg_merge", "conflict": "kg_conflict", "maintain": "kg_maintain"}
 
 _REGISTRY: dict[str, Recipe] = {recipe.name: recipe for recipe in (
     APPROVAL, TOOL_GATE, EFFORT, CRON_GATE, TOOL_RESULT, FILE_CLASSIFY, FILE_CLEANUP,
-    *_KG_RECIPES)}
+    MEMORY_GATE, *_KG_RECIPES)}
 TOOL_RECIPES = ("approval", "tool_gate")
 
 

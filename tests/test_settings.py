@@ -18,6 +18,7 @@ def test_defaults():
     assert s.skill_router_roster == 12
     assert s.posttool_review == "off" and s.posttool_review_tools == ()
     assert s.posttool_review_chars == 2000 and s.recipes_file == ""
+    assert s.memory_gate == "off" and s.memory_gate_chars == 1500
 
 
 def test_mapping_coercions():
@@ -29,6 +30,7 @@ def test_mapping_coercions():
         "effort_models": "deepseek, gemini",
         "pretool_gate": "ENFORCE", "pretool_gate_tools": ["terminal"],
         "skill_router_threshold": "0.8", "posttool_review": "hint", "recipes_file": "/tmp/r.yaml",
+        "memory_gate": "BLOCK", "memory_gate_chars": "900",
     })
     assert s.provider == "opencode_go:jev-1.14, typesafe"
     assert s.usd_per_mtok == pytest.approx(1.5)
@@ -39,6 +41,12 @@ def test_mapping_coercions():
     assert s.pretool_gate == "enforce" and s.pretool_gate_tools == ("terminal",)
     assert s.skill_router_threshold == pytest.approx(0.8)
     assert s.posttool_review == "hint" and s.recipes_file == "/tmp/r.yaml"
+    assert s.memory_gate == "block" and s.memory_gate_chars == 900
+
+
+def test_memory_gate_choices():
+    assert Settings.from_mapping({"memory_gate": "SHADOW"}).memory_gate == "shadow"
+    assert Settings.from_mapping({"memory_gate": "loud"}).memory_gate == "off"
 
 
 def test_posttool_review_choices():

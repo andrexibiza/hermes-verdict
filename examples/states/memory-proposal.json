@@ -1,0 +1,6 @@
+{
+  "action": "add",
+  "target": "memory",
+  "proposal": "User prefers Chicago over Waukesha for work and life.",
+  "existing": "User is based in Waukesha, WI; prefers Chicago."
+}
