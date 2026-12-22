@@ -460,6 +460,8 @@ Runtime is stdlib-only. Keep the dev venv outside the plugin directory if you ru
 
 Graphics are rendered from the HTML sources in `assets/src/` (`CHROME=/path/to/chrome assets/src/render.sh`).
 
+Releases are tagged (`v0.6.0`) with notes from the changelog; a marketplace catalog entry pinned to the release commit is prepared in [`catalog/verdict.yaml`](catalog/verdict.yaml).
+
 ## Troubleshooting
 
 - **HTTP 403 / code 1010** — a request reached OpenCode with a generic User-Agent. Use the plugin (it sends `hermes-verdict/<version>`), not raw urllib.

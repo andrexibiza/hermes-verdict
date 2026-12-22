@@ -1,0 +1,37 @@
+name: verdict
+repo: https://github.com/andrexibiza/hermes-verdict
+sha: 146da79b913b128a55c3179a9113d6a4d6812c4b
+title: verdict — decision models for approvals, gates, files and knowledge graphs
+description: >-
+  One decision-model layer for Hermes: typed questions (noul, choice, score) answered with
+  calibrated probabilities by a failover chain (OpenCode Go Jev/Gemini Decision, TypeSafe Jev,
+  local Ollama, or any compatible HTTPS endpoint), plus declarative policies and a decision
+  journal. Adds a `decide` tool, the `hermes verdict` CLI and `/verdict` command, and native
+  integrations: smart approvals, per-turn reasoning-effort routing, a pre-tool safety gate,
+  post-tool result review, a memory-write gate, a cron wake gate, an advisory skill router,
+  file classification and cleanup, a directory cleanup sweep, and knowledge-graph recipes
+  (type, ingest, assert, merge, conflict, maintain). Custom recipes live in YAML and can be
+  simulated with no model call. Every call goes through one gate: redaction with Hermes's
+  redactor, atomic budget holds (per-call/hour/day/month/total), a decision cache, provider
+  failover with a circuit breaker, a policy engine with full traces, and a journal with
+  outcome marking, Brier calibration and reliability diagrams. Hooks fail open; approvals fail
+  closed to ESCALATE. Standard library only. Disclosure — the redacted state and questions for
+  each decision leave the machine for the selected provider (api.opencode.ai by default;
+  api.typesafe.ai, a local Ollama or your own HTTPS endpoint if configured) and are billed to
+  your account there (local is free); API keys are secret settings sent only to their own
+  host; the journal (answers, verdict, trace, cost — never the state), spend ledger and cache
+  are written under plugin-data/verdict; an opt-in payload log (off by default, mode 0600)
+  stores the redacted requests.
+maintainer: andrexibiza
+tier: community
+category: tools
+requires_hermes: ">=0.23"
+docs_url: https://github.com/andrexibiza/hermes-verdict#readme
+image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/146da79b913b128a55c3179a9113d6a4d6812c4b/assets/banner.png
+version: "0.6.0"
+platforms: []
+capabilities:
+  provides_tools: [decide]
+  provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result]
+  provides_middleware: [llm_request]
+  requires_env: []
