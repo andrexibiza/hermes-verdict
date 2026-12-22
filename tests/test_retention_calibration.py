@@ -14,17 +14,14 @@ def _row(answers, verdict="DENY"):
             "latency_ms": 1, "cached": False, "state_chars": 2, "attempts": []}
 
 
-def test_journal_prune_keeps_the_newest_and_a_backup(tmp_path):
-    journal = Journal(tmp_path / "journal.jsonl")
+def test_journal_prune_is_covered_in_test_journal_store(tmp_path):
+    # Prune moved from a JSONL rewrite (with a .1 backup) to SQLite with an archive file;
+    # the contract lives in tests/test_journal_store.py.
+    journal = Journal(tmp_path / "journal.sqlite")
     ids = [journal.record(_row({"harm": 1.0})) for _ in range(5)]
-    removed = journal.prune(2)
-    assert removed == 3
-    kept = [row["id"] for row in journal.rows()]
-    assert kept == ids[-2:]
-    backup = tmp_path / "journal.jsonl.1"
-    assert backup.exists()
-    assert len([line for line in backup.read_text(encoding="utf-8").splitlines() if line]) == 5
-    assert stat.S_IMODE((tmp_path / "journal.jsonl").stat().st_mode) == 0o600
+    assert journal.prune(2) == 3
+    assert [row["id"] for row in journal.rows()] == ids[-2:]
+    assert stat.S_IMODE(journal.db_path.stat().st_mode) == 0o600
     assert journal.prune(0) == 0  # disabled
 
 

@@ -3,6 +3,10 @@
 Records carry the rule trace so `explain` can show why a verdict was reached, and can be
 marked `upheld` or `overturned` so `stats` can report agreement. Writing never raises into
 a gate.
+
+Storage is one SQLite file (mode 0600) with indexes on time and on `state_hash`, so
+`explain`, lookups by state hash and the aggregates stay fast as the journal grows. A
+legacy `journal.jsonl` / `outcomes.jsonl` pair is imported once on first open.
 """
 from __future__ import annotations
 
@@ -10,23 +14,81 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 OUTCOMES = ("upheld", "overturned")
 
+_COLUMNS = ("id", "ts", "recipe", "tag", "verdict", "rule", "because", "trace", "answers",
+            "repairs", "context", "state_hash", "provider", "model", "usd", "latency_ms",
+            "cached", "state_chars", "attempts")
+_JSON_COLUMNS = ("trace", "answers", "repairs", "context", "attempts")
+_OBJECT_COLUMNS = ("answers", "context")
 
-def _append(path: Path, row: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(row, ensure_ascii=False, default=str) + "\n"
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as handle:
-        handle.write(line)
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY,
+  ts REAL NOT NULL,
+  recipe TEXT NOT NULL DEFAULT '',
+  tag TEXT NOT NULL DEFAULT '',
+  verdict TEXT NOT NULL DEFAULT '',
+  rule TEXT NOT NULL DEFAULT '',
+  because TEXT NOT NULL DEFAULT '',
+  trace TEXT NOT NULL DEFAULT '[]',
+  answers TEXT NOT NULL DEFAULT '{}',
+  repairs TEXT NOT NULL DEFAULT '[]',
+  context TEXT NOT NULL DEFAULT '{}',
+  state_hash TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  usd REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  cached INTEGER NOT NULL DEFAULT 0,
+  state_chars INTEGER NOT NULL DEFAULT 0,
+  attempts TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS decisions_ts ON decisions(ts);
+CREATE INDEX IF NOT EXISTS decisions_state_hash ON decisions(state_hash);
+CREATE TABLE IF NOT EXISTS outcomes (
+  rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  choice TEXT,
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outcomes_id ON outcomes(id);
+"""
 
 
-def _read(path: Path) -> list[dict]:
+def _dump(value, fallback: str) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _load(text, fallback):
+    try:
+        value = json.loads(text) if text else fallback
+    except ValueError:
+        return fallback
+    return value if value is not None else fallback
+
+
+def _row_from_sqlite(row: sqlite3.Row) -> dict:
+    out = {key: row[key] for key in _COLUMNS}
+    for key in _JSON_COLUMNS:
+        out[key] = _load(out[key], {} if key in _OBJECT_COLUMNS else [])
+    out["cached"] = bool(out["cached"])
+    return out
+
+
+def _read_jsonl(path: Path) -> list[dict]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -52,68 +114,173 @@ def _percentile(sorted_values: list[float], fraction: float) -> float:
 class Journal:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        self.outcomes_path = self.path.with_name("outcomes.jsonl")
+        self.db_path = self.path if self.path.suffix == ".sqlite" else self.path.with_suffix(".sqlite")
+        self._lock = threading.Lock()
+        self._migrate_legacy()
+        with self._db() as conn:
+            conn.executescript(_SCHEMA)
+
+    @contextmanager
+    def _db(self):
+        is_new = not self.db_path.exists()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        if is_new:
+            # Decisions hold prompt-derived answers: keep the file private to the profile user.
+            try:
+                self.db_path.chmod(0o600)
+            except OSError:
+                pass
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
+        finally:
+            conn.close()
+
+    def _migrate_legacy(self) -> None:
+        """Import a pre-SQLite journal.jsonl / outcomes.jsonl pair once, then set them aside."""
+        if self.path.suffix != ".jsonl" or not self.path.exists():
+            return
+        rows = _read_jsonl(self.path)
+        outcomes = _read_jsonl(self.path.with_name("outcomes.jsonl"))
+        try:
+            with self._db() as conn:
+                conn.executescript(_SCHEMA)
+                if conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]:
+                    return  # an earlier open already imported it
+                for row in rows:
+                    decision_id = str(row.get("id") or "d-" + secrets.token_hex(4))
+                    self._insert(conn, decision_id, row)
+                for row in outcomes:
+                    if row.get("id") and row.get("outcome") in OUTCOMES:
+                        conn.execute("INSERT INTO outcomes (id, outcome, choice, ts) VALUES (?, ?, ?, ?)",
+                                     (str(row["id"]), str(row["outcome"]), None, float(row.get("ts") or 0.0)))
+        except Exception as exc:  # a broken legacy file must not block the journal
+            logger.warning("verdict journal: legacy import skipped: %s", exc)
+            return
+        for name in (self.path, self.path.with_name("outcomes.jsonl")):
+            if name.exists():
+                try:
+                    name.replace(name.with_name(name.name + ".migrated"))
+                except OSError as exc:
+                    logger.debug("verdict journal: could not set aside %s: %s", name, exc)
+
+    @staticmethod
+    def _insert(conn, decision_id: str, row: dict) -> None:
+        record = {key: row.get(key) for key in _COLUMNS}
+        record["id"] = decision_id
+        record["ts"] = float(record.get("ts") or time.time())
+        for key in _JSON_COLUMNS:
+            record[key] = _dump(record[key], "{}" if key in _OBJECT_COLUMNS else "[]")
+        record["cached"] = 1 if record.get("cached") else 0
+        record["usd"] = float(record.get("usd") or 0.0)
+        record["latency_ms"] = int(record.get("latency_ms") or 0)
+        record["state_chars"] = int(record.get("state_chars") or 0)
+        for key in ("recipe", "tag", "verdict", "rule", "because", "state_hash", "provider", "model"):
+            record[key] = "" if record.get(key) is None else str(record[key])
+        columns = ", ".join(_COLUMNS)
+        marks = ", ".join("?" for _ in _COLUMNS)
+        conn.execute(f"INSERT OR REPLACE INTO decisions ({columns}) VALUES ({marks})",
+                     tuple(record[key] for key in _COLUMNS))
 
     def record(self, row: dict) -> str:
         decision_id = "d-" + secrets.token_hex(4)
         try:
-            _append(self.path, {"id": decision_id, "ts": time.time(), **row})
+            with self._lock, self._db() as conn:
+                self._insert(conn, decision_id, {**row, "ts": time.time()})
         except Exception as exc:  # journaling must never break a gate
             logger.debug("verdict journal: could not write: %s", exc)
         return decision_id
 
     def rows(self) -> list[dict]:
-        return _read(self.path)
+        with self._db() as conn:
+            return [_row_from_sqlite(row) for row in
+                    conn.execute("SELECT * FROM decisions ORDER BY ts, rowid").fetchall()]
 
     def tail(self, limit: int = 20) -> list[dict]:
-        return self.rows()[-max(1, int(limit)):]
+        with self._db() as conn:
+            rows = conn.execute("SELECT * FROM decisions ORDER BY ts DESC, rowid DESC LIMIT ?",
+                                (max(1, int(limit)),)).fetchall()
+        return [_row_from_sqlite(row) for row in reversed(rows)]
 
     def find(self, decision_id: str) -> dict | None:
-        for row in reversed(self.rows()):
-            if row.get("id") == decision_id:
-                return row
-        return None
+        with self._db() as conn:
+            row = conn.execute("SELECT * FROM decisions WHERE id = ?", (str(decision_id),)).fetchone()
+        return _row_from_sqlite(row) if row is not None else None
+
+    def find_by_state_hash(self, state_hash: str) -> dict | None:
+        """The newest decision for a state hash (the gate hashes the redacted state)."""
+        key = str(state_hash or "").strip()
+        if not key:
+            return None
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT * FROM decisions WHERE state_hash = ? ORDER BY ts DESC, rowid DESC LIMIT 1",
+                (key,)).fetchone()
+        return _row_from_sqlite(row) if row is not None else None
 
     def outcomes(self) -> dict[str, str]:
-        result: dict[str, str] = {}
-        for row in _read(self.outcomes_path):
-            if row.get("id") and row.get("outcome") in OUTCOMES:
-                result[str(row["id"])] = str(row["outcome"])
+        return {decision_id: entry["outcome"] for decision_id, entry in self.outcome_rows().items()}
+
+    def outcome_rows(self) -> dict[str, dict]:
+        """Latest outcome per decision: {id: {"outcome": ..., "choice": ...}} (last write wins)."""
+        result: dict[str, dict] = {}
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT o.id, o.outcome, o.choice FROM outcomes o JOIN "
+                "(SELECT id, MAX(rowid) AS last FROM outcomes GROUP BY id) m ON o.rowid = m.last").fetchall()
+        for row in rows:
+            if row["outcome"] in OUTCOMES:
+                choice = None if row["choice"] is None else str(row["choice"])
+                result[str(row["id"])] = {"outcome": str(row["outcome"]), "choice": choice}
         return result
 
-    def mark(self, decision_id: str, outcome: str) -> bool:
+    def mark(self, decision_id: str, outcome: str, *, choice: str | None = None) -> bool:
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {OUTCOMES}")
         if self.find(decision_id) is None:
             return False
         try:
-            _append(self.outcomes_path, {"id": decision_id, "outcome": outcome, "ts": time.time()})
+            with self._lock, self._db() as conn:
+                conn.execute("INSERT INTO outcomes (id, outcome, choice, ts) VALUES (?, ?, ?, ?)",
+                             (str(decision_id), outcome, choice, time.time()))
         except Exception as exc:
             logger.debug("verdict journal: could not write outcome: %s", exc)
             return False
         return True
 
     def prune(self, keep: int) -> int:
-        """Rewrite the journal keeping the newest *keep* rows (0 = disabled).
+        """Keep the newest *keep* rows (0 = disabled); removed rows are archived first.
 
-        The file is replaced atomically (0600) and a ``.1`` backup of the old file is
-        kept, so pruning never loses the history in one step.
+        The removed rows are appended to ``<name>.pruned.jsonl`` (mode 0600) next to the
+        database before the delete, so pruning never loses the history in one step. If the
+        archive cannot be written nothing is deleted.
         """
         if keep is None or int(keep) <= 0:
             return 0
-        rows = self.rows()
         keep = int(keep)
-        if len(rows) <= keep:
-            return 0
-        kept = rows[-keep:]
-        body = "".join(json.dumps(row, ensure_ascii=False, default=str) + "\n" for row in kept)
-        tmp = self.path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(body)
-        os.replace(self.path, self.path.with_suffix(".jsonl.1"))
-        os.replace(tmp, self.path)
-        return len(rows) - len(kept)
+        with self._lock, self._db() as conn:
+            doomed = [row["id"] for row in conn.execute(
+                "SELECT id FROM decisions ORDER BY ts DESC, rowid DESC LIMIT -1 OFFSET ?", (keep,)).fetchall()]
+            if not doomed:
+                return 0
+            marks = ",".join("?" for _ in doomed)
+            removed = [_row_from_sqlite(row) for row in conn.execute(
+                f"SELECT * FROM decisions WHERE id IN ({marks}) ORDER BY ts, rowid", doomed).fetchall()]
+            archive = self.db_path.with_name(self.db_path.stem + ".pruned.jsonl")
+            try:
+                fd = os.open(archive, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+                with os.fdopen(fd, "a", encoding="utf-8") as handle:
+                    for row in removed:
+                        handle.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+            except OSError as exc:
+                # No archive, no delete: the rows stay in the database.
+                logger.warning("verdict journal: prune skipped, could not archive: %s", exc)
+                return 0
+            conn.execute(f"DELETE FROM decisions WHERE id IN ({marks})", doomed)
+            conn.execute(f"DELETE FROM outcomes WHERE id IN ({marks})", doomed)
+            return len(doomed)
 
     def calibration(self) -> dict:
         """Score each noul answer against the operator outcome (Brier, reliability, advice).
@@ -121,11 +288,13 @@ class Journal:
         Only decisions with a recorded ``upheld``/``overturned`` outcome count. A DENY or
         BLOCK that was upheld means the risk question was right (answer 1); an overturned
         one means it was wrong (answer 0). Reports overall and per-question reliability bins,
-        per-recipe accuracy, and advisory suggestions drawn from the graded history.
+        per-recipe and per-route accuracy, and advisory suggestions drawn from the graded
+        history.
         """
         outcomes = self.outcomes()
         samples: list[tuple[str, float, float]] = []
         recipes: dict[str, dict] = {}
+        routes: dict[str, dict] = {}
         graded_ids: set[str] = set()
         for row in self.rows():
             decision_id = row.get("id")
@@ -139,6 +308,11 @@ class Journal:
                                                 "samples": 0, "brier_sum": 0.0})
             entry["graded"] += 1
             entry[outcome] += 1
+            route = f"{row.get('provider') or '-'}:{row.get('model') or '-'}"
+            route_entry = routes.setdefault(route, {"graded": 0, "upheld": 0, "overturned": 0,
+                                                    "samples": 0, "brier_sum": 0.0})
+            route_entry["graded"] += 1
+            route_entry[outcome] += 1
             for qid, value in (row.get("answers") or {}).items():
                 if isinstance(value, bool) or not isinstance(value, (int, float)):
                     continue
@@ -147,12 +321,19 @@ class Journal:
                 samples.append((str(qid), float(value), truth))
                 entry["samples"] += 1
                 entry["brier_sum"] += (float(value) - truth) ** 2
-        for entry in recipes.values():
-            entry["uphold_rate"] = (round(entry["upheld"] / entry["graded"], 3)
-                                    if entry["graded"] else None)
-            entry["brier"] = (round(entry["brier_sum"] / entry["samples"], 4)
-                              if entry["samples"] else None)
-            entry.pop("brier_sum")
+                route_entry["samples"] += 1
+                route_entry["brier_sum"] += (float(value) - truth) ** 2
+
+        def _finish(table: dict[str, dict]) -> None:
+            for item in table.values():
+                item["uphold_rate"] = (round(item["upheld"] / item["graded"], 3)
+                                       if item["graded"] else None)
+                item["brier"] = (round(item["brier_sum"] / item["samples"], 4)
+                                 if item["samples"] else None)
+                item.pop("brier_sum", None)
+
+        _finish(recipes)
+        _finish(routes)
         per_question: dict[str, dict] = {}
         bins = {f"{low / 10:.1f}-{(low + 1) / 10:.1f}": {"n": 0, "sum_p": 0.0, "sum_y": 0.0}
                 for low in range(10)}
@@ -225,6 +406,7 @@ class Journal:
                 "brier": round(total / count, 4) if count else None,
                 "per_recipe": dict(sorted(recipes.items())),
                 "per_question": dict(sorted(per_question.items())),
+                "by_route": dict(sorted(routes.items())),
                 "reliability": reliability,
                 "suggestions": suggestions[:12]}
 
