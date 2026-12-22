@@ -139,6 +139,10 @@ class Purse:
             if cap_tag and cap_tag == tag and window in starts:
                 checks.append((window, float(value), tag))
         with self._lock, self._db(immediate=True) as conn:
+            # A caller that died between reserve and settle/release must not hold its
+            # estimate against the caps forever: reap stale holds first, in the same
+            # transaction as the cap check.
+            conn.execute("DELETE FROM holds WHERE ts < ?", (now - self.hold_ttl_s,))
             for window, cap, cap_tag in checks:
                 if cap < 0:
                     continue
@@ -158,7 +162,9 @@ class Purse:
                tokens_in: int = 0, tokens_out: int = 0, latency_ms: int = 0,
                ok: bool = True, now: float | None = None, tag: str = "") -> None:
         now = time.time() if now is None else float(now)
-        with self._lock, self._db() as conn:
+        with self._lock, self._db(immediate=True) as conn:
+            # One transaction: a concurrent reserve between the two writes would undercount
+            # spend, and a crash between them would drop the entry while the hold is gone.
             conn.execute("DELETE FROM holds WHERE id = ?", (int(hold_id),))
             conn.execute(
                 "INSERT INTO entries (ts, provider, model, recipe, usd, tokens_in, tokens_out, latency_ms, ok, tag) "

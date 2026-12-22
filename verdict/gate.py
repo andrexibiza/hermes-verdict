@@ -27,7 +27,7 @@ from .errors import (ReadingError, RouteError, SpecError, TransportError, Unsupp
 from .journal import Journal
 from .purse import Purse
 from .recipes import Recipe, get as get_recipe
-from .schema import Brief, Reading
+from .schema import Brief, Question, Reading
 from .settings import Settings
 from .transport import Response
 from . import wire as wire_module
@@ -43,14 +43,25 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 def redact_state(state: Any, redact: Callable[[str], str]) -> Any:
-    """Apply *redact* to every string in a state (str, dict, list) before it leaves the machine."""
+    """Apply *redact* to every string in a state (keys, values, list items) before it leaves the machine."""
     if isinstance(state, str):
         return redact(state)
     if isinstance(state, dict):
-        return {key: redact_state(value, redact) for key, value in state.items()}
+        return {(redact(key) if isinstance(key, str) else key): redact_state(value, redact)
+                for key, value in state.items()}
     if isinstance(state, (list, tuple)):
         return [redact_state(value, redact) for value in state]
     return state
+
+
+def redact_questions(questions: Mapping[str, Question], redact: Callable[[str], str]) -> dict:
+    """Redact question instructions and option descriptions: agent-authored calls can interpolate
+    text into them just as they do into state."""
+    out = {}
+    for qid, question in questions.items():
+        options = tuple((key, redact(text) if isinstance(text, str) else text) for key, text in question.options)
+        out[qid] = Question(question.kind, redact(question.prompt), options)
+    return out
 
 
 @dataclass(frozen=True)
@@ -93,7 +104,7 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.3.0",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.0",
                  payload_path: str | os.PathLike | None = None,
                  now: Callable[[], float] = time.time):
         self.settings = settings
@@ -158,22 +169,23 @@ class Gate:
             return brief
         try:
             state = redact_state(brief.state, self._redact)
+            questions = redact_questions(brief.questions, self._redact)
         except Exception as exc:
             # Fail closed: an unredacted state must never leave the machine.
             raise SpecError(f"redaction failed, refusing to send the state: {exc}") from None
-        if state == brief.state:
+        if state == brief.state and questions == brief.questions:
             return brief
-        return Brief.build(state, brief.questions)
+        return Brief.build(state, questions)
 
-    def _cache_key(self, brief: Brief, recipe: Recipe | None, context: Mapping, routes) -> str:
+    def _cache_key(self, brief: Brief, recipe: Recipe | None, routes) -> str:
+        # The cache holds the model's raw answers, which depend on the brief and on which
+        # route (name, model, URL) answered it — not on the policy context (the policy is
+        # re-run on every hit) or on the price (a pricing change is not a different answer).
         blob = json.dumps({
             "v": self.version,
             "recipe": recipe.name if recipe else "manual",
-            "policy": recipe.policy.name if (recipe and recipe.policy) else "",
             "brief": brief.fingerprint(),
-            "context": {k: context[k] for k in sorted(context)},
-            "routes": [[route.name, route.model, route.url, route.price_per_token]
-                       for route in routes],
+            "routes": [[route.name, route.model, route.url] for route in routes],
         }, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -258,7 +270,7 @@ class Gate:
                             est_tokens=tokens, est_usd=round(tokens * route.price_per_token, 8))
 
         ttl = settings.cache_ttl_s
-        cache_key = self._cache_key(brief, recipe, context, routes)
+        cache_key = self._cache_key(brief, recipe, routes)
         if use_cache and ttl > 0:
             hit = self.cache.get(cache_key, ttl, now=self._now())
             if hit and isinstance(hit.get("answers"), Mapping):
@@ -294,16 +306,18 @@ class Gate:
                 continue
             tokens = max(1, len(body) // 4)
             estimate = tokens * route.price_per_token
+            key = self._secret(route.key_env)
+            if not key and not route.key_optional:
+                # Checked before the budget hold: an unconfigured route must not touch the
+                # spend ledger at all.
+                attempts.append({"route": route.name, "outcome": "missing_key", "reason": route.key_env})
+                last_error = TransportError(f"{route.name}: no {route.key_env} credential", retryable=False)
+                continue
             hold = self.purse.reserve(estimate, caps=self._caps(tag),
                                       utc_offset_hours=settings.cap_utc_offset_hours,
                                       now=self._now(), tag=tag)
             settled = False
             try:
-                key = self._secret(route.key_env)
-                if not key and not route.key_optional:
-                    attempts.append({"route": route.name, "outcome": "missing_key", "reason": route.key_env})
-                    last_error = TransportError(f"{route.name}: no {route.key_env} credential", retryable=False)
-                    continue
                 headers = {"Content-Type": "application/json", "Accept": "application/json",
                            "User-Agent": f"{USER_AGENT}/{self.version}"}
                 if key:
@@ -375,7 +389,7 @@ class Gate:
                 decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
                                            outcome=outcome, route=route.name, model=model_used,
                                            usd=usd, latency_ms=latency, cached=False,
-                                           state_chars=len(body), attempts=tuple(attempts),
+                                           state_chars=state_chars, attempts=tuple(attempts),
                                            context=context, state_hash=state_hash)
                 self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
                                      "questions": brief.wire()["questions"], "answers": reading.raw,

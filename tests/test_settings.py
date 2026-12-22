@@ -46,18 +46,21 @@ def test_mapping_coercions():
 
 def test_memory_gate_choices():
     assert Settings.from_mapping({"memory_gate": "SHADOW"}).memory_gate == "shadow"
-    assert Settings.from_mapping({"memory_gate": "loud"}).memory_gate == "off"
+    # An unrecognized mode is the strictest mode, never off: the operator asked for the gate.
+    assert Settings.from_mapping({"memory_gate": "loud"}).memory_gate == "block"
 
 
 def test_posttool_review_choices():
     assert Settings.from_mapping({"posttool_review": "HINT"}).posttool_review == "hint"
-    assert Settings.from_mapping({"posttool_review": "loud"}).posttool_review == "off"
+    assert Settings.from_mapping({"posttool_review": "loud"}).posttool_review == "hint"
 
 
 def test_bad_values_fall_back_to_defaults():
+    # A gate mode that is not a mode resolves to the strictest mode (with a warning), so a
+    # typo like `enforce` for a gate that calls it `block` never disables the gate.
     s = Settings.from_mapping({"pretool_gate": "loud", "retries": "many", "daily_cap_usd": None,
                                "effort_levels": []})
-    assert s.pretool_gate == "off"
+    assert s.pretool_gate == "enforce"
     assert s.retries == DEFAULTS["retries"]
     assert s.daily_cap_usd == DEFAULTS["daily_cap_usd"]
     assert s.effort_levels == DEFAULTS["effort_levels"]

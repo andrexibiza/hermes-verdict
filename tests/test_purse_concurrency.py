@@ -57,8 +57,10 @@ def test_two_instances_share_one_cap(tmp_path, monkeypatch):
 def test_stale_holds_are_reaped(tmp_path):
     purse = Purse(tmp_path / "purse.sqlite", hold_ttl_s=60)
     old = purse.reserve(0.4, caps={"total": -1}, now=NOW - 120)
+    # The next reserve reaps the stale hold inside its own transaction; a manual reap is no
+    # longer needed to free a cap held by a caller that died mid-request.
     fresh = purse.reserve(0.2, caps={"total": -1}, now=NOW)
-    assert purse.reap(now=NOW) == 1
+    assert purse.reap(now=NOW) == 0
     remaining = purse.spend(now=NOW)["open_holds"]
     assert remaining == 1
     purse.release(fresh)

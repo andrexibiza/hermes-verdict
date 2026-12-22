@@ -1,15 +1,17 @@
 name: verdict
-version: 0.7.0
+version: 0.8.0
 manifest_version: 2
 api_version: 1
 description: >-
   One decision-model layer for Hermes. Typed decision questions (noul, choice, score) answered
   with calibrated probabilities by a route chain (OpenCode Go Jev/Gemini Decision, TypeSafe Jev,
-  local Ollama or any compatible HTTPS endpoint). Adds a `decide` tool, the `hermes verdict` CLI
-  and `/verdict` command, the smart-approval reviewer provider, per-turn reasoning-effort routing,
-  a pre-tool safety gate, a memory-write gate, a cron wake gate and an advisory skill router. Every call goes through
-  one gate: redaction, budget holds, a decision cache, provider failover with a circuit breaker,
-  a declarative policy engine and a decision journal.
+  OpenAI Decisions, local Ollama or any compatible HTTPS endpoint). Adds a `decide` tool, the
+  `hermes verdict` CLI and `/verdict` command, the smart-approval reviewer provider, per-turn
+  reasoning-effort and model routing, a pre-tool safety gate, a memory-write gate, a completion
+  check after edits, inbound message triage, a reply grounding check, a cron wake gate and an
+  advisory skill router. Every call goes through one gate: redaction, budget holds (global and
+  per tag), a decision cache, provider failover with a circuit breaker, a declarative policy
+  engine and a SQLite decision journal with outcome grading and threshold tuning.
 author: Axl Ibiza
 license: MIT
 homepage: https://github.com/andrexibiza/hermes-verdict

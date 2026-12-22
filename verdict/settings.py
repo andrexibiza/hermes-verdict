@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 DEFAULTS = {
     "provider": "opencode_go", "model_name": "", "base_url": "", "usd_per_mtok": 0.0,
@@ -24,6 +27,34 @@ DEFAULTS = {
     "model_route_enabled": False, "model_route_models": (), "model_route_quick": "", "model_route_deep": "",
     "tag_caps": {}, "approval_reserve_usd": 0.0,
 }
+
+
+logger = logging.getLogger(__name__)
+
+MODES = {
+    # setting: (allowed modes in order of strictness, strictest mode)
+    "pretool_gate": (("off", "shadow", "enforce"), "enforce"),
+    "posttool_review": (("off", "shadow", "hint"), "hint"),
+    "memory_gate": (("off", "shadow", "block"), "block"),
+    "verify_gate": (("off", "shadow", "enforce"), "enforce"),
+    "inbound_triage": (("off", "shadow", "enforce"), "enforce"),
+    "grounding": (("off", "shadow", "mark"), "mark"),
+}
+
+
+def _mode(mapping, key: str) -> str:
+    """A gate mode: an empty value is off, a known mode is itself, and anything else is the
+    strictest mode with a warning — an operator who typed `enforce` for a gate that calls it
+    `block` asked for the gate, so silently turning it off would be the one fail-open answer."""
+    raw = str(mapping.get(key) or "").strip().lower()
+    allowed, strictest = MODES[key]
+    if raw in ("", "off"):
+        return "off"
+    if raw in allowed:
+        return raw
+    logger.warning("verdict: %s=%r is not a mode (%s); using the strictest mode %r",
+                   key, mapping.get(key), ", ".join(allowed), strictest)
+    return strictest
 
 
 def _bool(value, default: bool) -> bool:
@@ -132,12 +163,12 @@ class Settings:
     @classmethod
     def from_mapping(cls, values) -> "Settings":
         mapping = values or {}
-        gate = str(mapping.get("pretool_gate") or "off").strip().lower()
-        review = str(mapping.get("posttool_review") or "off").strip().lower()
-        memory = str(mapping.get("memory_gate") or "off").strip().lower()
-        verify = str(mapping.get("verify_gate") or "off").strip().lower()
-        triage = str(mapping.get("inbound_triage") or "off").strip().lower()
-        grounding = str(mapping.get("grounding") or "off").strip().lower()
+        gate = _mode(mapping, "pretool_gate")
+        review = _mode(mapping, "posttool_review")
+        memory = _mode(mapping, "memory_gate")
+        verify = _mode(mapping, "verify_gate")
+        triage = _mode(mapping, "inbound_triage")
+        grounding = _mode(mapping, "grounding")
         # "model" is a reserved plugin-settings root (ctx.get_config("model") raises), so the
         # setting is named model_name; accept "model" only in plain mappings (tests, callers).
         model_value = mapping.get("model_name")
@@ -167,22 +198,22 @@ class Settings:
             skill_router_enabled=_bool(mapping.get("skill_router_enabled"), False),
             skill_router_threshold=_float(mapping.get("skill_router_threshold"), 0.7),
             skill_router_roster=_int(mapping.get("skill_router_roster"), 12),
-            pretool_gate=gate if gate in ("off", "shadow", "enforce") else "off",
+            pretool_gate=gate,
             pretool_gate_tools=_tuple(mapping.get("pretool_gate_tools"), DEFAULTS["pretool_gate_tools"]),
             journal_max_rows=_int(mapping.get("journal_max_rows"), DEFAULTS["journal_max_rows"]),
-            posttool_review=review if review in ("off", "shadow", "hint") else "off",
+            posttool_review=review,
             posttool_review_tools=_tuple(mapping.get("posttool_review_tools"), ()),
             posttool_review_chars=_int(mapping.get("posttool_review_chars"), DEFAULTS["posttool_review_chars"]),
-            memory_gate=memory if memory in ("off", "shadow", "block") else "off",
+            memory_gate=memory,
             memory_gate_chars=_int(mapping.get("memory_gate_chars"), DEFAULTS["memory_gate_chars"]),
             recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
             approval_outcomes=_bool(mapping.get("approval_outcomes"), True),
-            verify_gate=verify if verify in ("off", "shadow", "enforce") else "off",
+            verify_gate=verify,
             verify_gate_chars=_int(mapping.get("verify_gate_chars"), DEFAULTS["verify_gate_chars"]),
-            inbound_triage=triage if triage in ("off", "shadow", "enforce") else "off",
+            inbound_triage=triage,
             inbound_triage_chars=_int(mapping.get("inbound_triage_chars"), DEFAULTS["inbound_triage_chars"]),
-            grounding=grounding if grounding in ("off", "shadow", "mark") else "off",
+            grounding=grounding,
             grounding_chars=_int(mapping.get("grounding_chars"), DEFAULTS["grounding_chars"]),
             grounding_result_chars=_int(mapping.get("grounding_result_chars"), DEFAULTS["grounding_result_chars"]),
             model_route_enabled=_bool(mapping.get("model_route_enabled"), False),

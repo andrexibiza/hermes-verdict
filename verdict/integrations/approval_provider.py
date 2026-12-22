@@ -85,10 +85,9 @@ def make_profile(ctx, *, transport=None, gate_factory: Callable | None = None, c
         return build_gate(ctx, transport=transport)
 
     def redact(text: str) -> str:
-        try:
-            return ctx.redact_text(text, force=True)
-        except Exception:
-            return text
+        # No fallback to the original text: a redactor that fails must fail the approval
+        # (Hermes then escalates), never hand an unredacted command to the reviewer.
+        return ctx.redact_text(text, force=True)
 
     class VerdictProfile(ProviderProfile):
         def create_client(self, **client_kwargs: Any) -> Any:

@@ -42,7 +42,9 @@ def make_hook(ctx, *, gate_factory=None):
         settings = None
         try:
             settings = Settings.from_ctx(ctx)
-            if settings.pretool_gate == "off" or tool_name not in settings.pretool_gate_tools:
+            # Never review the decide tool through itself: that is a decision calling a decision.
+            if settings.pretool_gate == "off" or tool_name not in settings.pretool_gate_tools \
+                    or tool_name == "decide":
                 return None
             gate = gate_factory() if gate_factory else build_gate(ctx)
             decision = gate.run("tool_gate", {"tool": tool_name,

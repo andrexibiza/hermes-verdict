@@ -254,6 +254,9 @@ def _sweep_candidates(root: Path, *, limit: int, min_age_days: int,
         try:
             if not entry.is_file() or entry.name.startswith("."):
                 continue
+            # Files inside hidden directories (.git/, .ssh/) are not cleanup candidates either.
+            if any(part.startswith(".") for part in entry.relative_to(root).parts[:-1]):
+                continue
             stat = entry.stat()
         except OSError:
             continue
@@ -355,6 +358,10 @@ def stats_text(ctx) -> str:
         return json.dumps({"error": str(exc)})
 
 
+def _escape(text: str) -> str:
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _reliability_svg(report: dict) -> str:
     bins = report.get("reliability") or {}
     width, height, left, top, size = 720, 460, 70, 56, 340
@@ -411,7 +418,7 @@ def _reliability_svg(report: dict) -> str:
     y = top + 22
     for recipe, entry in (report.get("per_recipe") or {}).items():
         brier = entry.get("brier")
-        parts.append(f'<text x="{sx}" y="{y}" fill="#A5B4FC" font-size="11">{recipe}</text>')
+        parts.append(f'<text x="{sx}" y="{y}" fill="#A5B4FC" font-size="11">{_escape(recipe)}</text>')
         parts.append(f'<text x="{sx}" y="{y + 14}" fill="#8B9AB8" font-size="10">'
                      f'{entry.get("upheld", 0)}/{entry.get("graded", 0)} upheld · '
                      f'Brier {brier if brier is not None else "-"}</text>')
@@ -423,7 +430,7 @@ def _reliability_svg(report: dict) -> str:
         y += 18
         for line in report["suggestions"][:5]:
             short = line if len(line) <= 52 else line[:49] + "…"
-            short = short.replace("&", "&amp;").replace("<", "&lt;")
+            short = _escape(short)
             parts.append(f'<text x="{sx}" y="{y}" fill="#8B9AB8" font-size="10">{short}</text>')
             y += 14
     parts.append("</svg>")

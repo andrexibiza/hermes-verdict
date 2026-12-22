@@ -7,6 +7,7 @@ trace, and applies any guards (overrides) after a rule matches.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any, Mapping
 
 from .errors import SpecError
@@ -79,6 +80,20 @@ def _resolve_verdict(verdict: str, reading) -> str:
     return str(reading.values[key])
 
 
+def _numeric(reading, context: Mapping[str, Any], key: str) -> tuple[bool, Any]:
+    """Look up a key and require a finite number; anything else reads as 'not a number'."""
+    found, actual = _lookup(reading, context, key)
+    if not found or isinstance(actual, (str, bool)):
+        return False, None
+    try:
+        number = float(actual)
+    except (TypeError, ValueError):
+        return False, None
+    if not math.isfinite(number):
+        return False, None
+    return True, number
+
+
 class Cond:
     """Base class for conditions. `check` returns (passed, human-readable detail)."""
 
@@ -92,10 +107,10 @@ class AtLeast(Cond):
     value: float
 
     def check(self, reading, context):
-        found, actual = _lookup(reading, context, self.key)
-        if not found or isinstance(actual, (str, bool)):
+        found, actual = _numeric(reading, context, self.key)
+        if not found:
             return False, f"{self.key} is not a number"
-        ok = float(actual) >= float(self.value)
+        ok = actual >= float(self.value)
         return ok, f"{self.key} {_show(actual)} {'>=' if ok else '<'} {self.value:g}"
 
 
@@ -105,10 +120,10 @@ class AtMost(Cond):
     value: float
 
     def check(self, reading, context):
-        found, actual = _lookup(reading, context, self.key)
-        if not found or isinstance(actual, (str, bool)):
+        found, actual = _numeric(reading, context, self.key)
+        if not found:
             return False, f"{self.key} is not a number"
-        ok = float(actual) <= float(self.value)
+        ok = actual <= float(self.value)
         return ok, f"{self.key} {_show(actual)} {'<=' if ok else '>'} {self.value:g}"
 
 
@@ -121,10 +136,10 @@ class Between(Cond):
     high: float
 
     def check(self, reading, context):
-        found, actual = _lookup(reading, context, self.key)
-        if not found or isinstance(actual, (str, bool)):
+        found, actual = _numeric(reading, context, self.key)
+        if not found:
             return False, f"{self.key} is not a number"
-        ok = float(self.low) <= float(actual) <= float(self.high)
+        ok = float(self.low) <= actual <= float(self.high)
         return ok, f"{self.key} {_show(actual)} {'in' if ok else 'outside'} [{self.low:g}, {self.high:g}]"
 
 
@@ -322,7 +337,10 @@ def condition_to_dict(cond: Cond) -> dict:
 def _number(value: Any, where: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise SpecError(f"{where}: expected a number, got {value!r}")
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise SpecError(f"{where}: expected a finite number, got {value!r}")
+    return number
 
 
 def condition_from_dict(data: Any) -> Cond:

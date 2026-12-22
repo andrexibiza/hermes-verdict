@@ -71,6 +71,15 @@ policy decides.
 - `recipe: "memory_gate"` with `state = {"proposal": "...", "existing": "..."}` returns
   `STORE` / `SKIP` / `BLOCK` / `CONFLICT` / `REVIEW`; it powers the opt-in memory-write gate
   (`memory_gate: shadow|block`).
+- `recipe: "done_check"` with `state = {"response": "...", "changed_paths": [...], "attempt": 0}`
+  returns `CONTINUE` (the reply describes a plan or claims a result without reporting an
+  execution) or `FINISH`; it powers the completion check after edits (`verify_gate`).
+- `recipe: "inbound_triage"` with `state = {"message": "...", "chat_type": "group", ...}` returns
+  `SKIP` (spam, or group chatter not addressed to the assistant) or `RESPOND`; it powers the
+  inbound message triage (`inbound_triage`).
+- `recipe: "grounding"` with `state = {"response": "...", "tool_results": [{"tool", "result"}]}`
+  returns `FLAG` (the reply states results absent from the tool output) or `OK`; it powers the
+  reply grounding check (`grounding`).
 - Knowledge graph: `recipe: "kg_type"` with `state = {"item": {...}, "kind": "entity"|"relation", "types": {...}}`
   picks a type from your ontology (or `NEW_TYPE`); `recipe: "kg_ingest"` with
   `state = {"item", "scope", "source", "existing"}` returns ADD / SKIP / QUARANTINE / REVIEW;
@@ -103,20 +112,40 @@ simulate a policy with `hermes verdict try <recipe> state.json --answers answers
 examples — including a custom KG entity-resolution recipe and a custom post-tool check — are in
 `examples/` in the plugin directory.
 
+Uncertainty is addressable: `confidence:<question>` is the probability behind a choice (or the
+model's explicit confidence), `margin:<question>` is the picked option's probability minus the
+runner-up's, and `between: [key, low, high]` is an inclusive band — the shape of an abstain rule
+(`between: [confidence:team, 0.0, 0.7]` means "not settled"). A missing confidence or margin is
+"not a number", so the condition does not match: absent uncertainty never looks like certainty.
+A verdict of `=<question>` returns that answer's value, so a routing recipe can name its target
+when the options come from the state, and a `because` string can quote an answer as `{question}`.
+
+## Calibration feedback
+
+When the approval reviewer escalates a command and a person answers, their answer grades that
+decision automatically (`approval_outcomes`): a denial upholds it, an approval overturns it.
+`hermes verdict calibrate --tune` replays every approval threshold over those human-resolved
+decisions and proposes the change that removes the most unnecessary escalations without approving
+a single command a person denied. Nothing is applied automatically; the sample only contains
+commands the model escalated, and the report says so.
+
 ## Reading the result
 
 `decision.verdict` is the outcome, `decision.rule` names the rule that fired, `decision.because`
 explains it, and `decision.trace` lists every rule tested with its values. `hermes verdict
 explain <id>` prints the same trace for a past decision; `hermes verdict stats` shows spend,
 cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded answers against
-marked outcomes (Brier score, reliability bins per question, per-recipe accuracy and advisory
-suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned from
-evidence instead of guesses. `hermes verdict sweep files <dir>` runs `file_cleanup` over old
-files for a cleanup digest.
+marked outcomes (Brier score, reliability bins per question, per-recipe and per-route accuracy and
+advisory suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned
+from evidence instead of guesses. `hermes verdict calibrate --tune` replays the approval
+thresholds over human-resolved decisions. `hermes verdict sweep files <dir>` runs `file_cleanup`
+over old files for a cleanup digest.
 
 ## Providers and limits
 
 `hermes verdict status` shows the active route chain, price, spend, cache and breaker state.
 Supported providers: opencode_go (jev-1.16, jev-1.14, gemini-decision-2, gemini-decision-1),
-typesafe (jev-latest), ollama (laya, tev1), custom. A chain fails over in order; if every route
-fails the call returns `provider_error` with the attempts. Do not guess a fallback answer.
+typesafe (jev-latest), openai (gpt-6-luna, Decisions API), ollama (laya, tev1), custom. The
+`openai` route speaks the OpenAI Decisions wire format; the others speak the decision-model
+contract; a chain may mix them. A chain fails over in order; if every route fails the call
+returns `provider_error` with the attempts. Do not guess a fallback answer.

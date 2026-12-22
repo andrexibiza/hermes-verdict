@@ -1,9 +1,12 @@
 """pre_tool_call hook: gate writes to Hermes's built-in memory with the `memory_gate` recipe.
 
-Opt-in (``memory_gate: shadow|block``). Only writes are reviewed — additions, replacements and
-batches — never removals or reads. ``shadow`` only logs; ``block`` fails closed: only a
-``STORE`` verdict lets the write through, and every other verdict or any error blocks it with
-an explanation.
+Opt-in (``memory_gate: shadow|block``). Every action is reviewed except a removal or a read —
+a single ``remove``/``view`` or a batch whose operations all remove — because the gate guards
+what enters memory, not what leaves it or is looked up. Anything else, including an action name
+this plugin does not know, is a write and goes through the recipe; when no recognizable text
+field is present the arguments themselves become the proposal.
+``shadow`` only logs; ``block`` fails closed: only a ``STORE`` verdict lets the write through,
+and every other verdict or any error blocks it with an explanation.
 """
 from __future__ import annotations
 
@@ -15,7 +18,9 @@ from ..runtime import build_gate
 from ..settings import Settings
 
 logger = logging.getLogger(__name__)
-_WRITE_ACTIONS = {"add", "replace", "patch", "batch", "set", ""}
+# Removals and reads are never gated; everything else — including an action name this plugin
+# does not know — is treated as a write and reviewed.
+_SKIP_ACTIONS = {"remove", "delete", "purge", "view", "read", "get", "list", "search", "show"}
 
 
 def _memory_path(target: str) -> Path:
@@ -42,15 +47,17 @@ def _proposal(args: dict) -> str:
     for key in ("content", "new_text", "old_text"):
         if args.get(key):
             return str(args[key])
-    return ""
+    # An action or payload shape this plugin does not know is still a write: judge the
+    # arguments as they are rather than waving the call through unreviewed.
+    return json.dumps(args, ensure_ascii=False, default=str, sort_keys=True)
 
 
 def _is_removal(args: dict) -> bool:
     operations = args.get("operations")
     if isinstance(operations, list) and operations:
-        return all(isinstance(op, dict) and str(op.get("action") or "").lower() == "remove"
+        return all(isinstance(op, dict) and str(op.get("action") or "").lower() in _SKIP_ACTIONS
                    for op in operations)
-    return str(args.get("action") or "").lower() == "remove"
+    return str(args.get("action") or "").lower() in _SKIP_ACTIONS
 
 
 def make_hook(ctx, *, gate_factory=None, memory_path=None):
@@ -65,8 +72,8 @@ def make_hook(ctx, *, gate_factory=None, memory_path=None):
                 return None
             args = args if isinstance(args, dict) else {}
             action = str(args.get("action") or "").lower()
-            if action not in _WRITE_ACTIONS or _is_removal(args):
-                return None
+            if _is_removal(args):
+                return None  # removals and reads are never gated
             proposal = _proposal(args).strip()
             if not proposal:
                 return None

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -143,7 +144,10 @@ class Brief:
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    number = float(value)
+    # NaN and infinity are not probabilities or scores; a comparison with NaN is always
+    # False, which would slip past every range check below.
+    return number if math.isfinite(number) else None
 
 
 @dataclass(frozen=True)
@@ -187,6 +191,8 @@ class Reading:
                     value = float(text)
                 except ValueError:
                     return None
+                if not math.isfinite(value):
+                    return None
                 note(qid, f"{raw!r} -> {value}")
                 return value
             return _number(raw)
@@ -227,9 +233,12 @@ class Reading:
                     raise ReadingError(f"{qid}: score {entry.get('score')!r} is outside 0..{top:g}")
                 values[qid] = value
             if qid not in confidences:
-                conf = _number(entry.get("confidence"))
+                raw_conf = entry.get("confidence")
+                conf = _number(raw_conf) if raw_conf is not None else None
                 if conf is not None:
                     confidences[qid] = min(1.0, max(0.0, conf))
+                elif raw_conf is not None:
+                    raise ReadingError(f"{qid}: confidence {raw_conf!r} is not a number")
         return cls(values=values, raw=dict(answers), spreads=spreads, confidences=confidences,
                    repairs=tuple(repairs))
 

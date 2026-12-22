@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.8.0 — 2026-12-22
+
+Close the calibration loop, claim the judgment points Hermes still handled by prompt or heuristic,
+and make the operational layer match.
+
+- **Uncertainty as a policy input**: conditions can address `confidence:<question>` and
+  `margin:<question>` (the picked option's probability minus the runner-up's), the `between`
+  band expresses abstain rules, a verdict of `=<question>` returns an answer's value for routing
+  recipes, and `because` strings can quote answers as `{question}`. A missing confidence or margin
+  is "not a number", never certainty. `kg_type` is now a policy (`kg-type-v1`).
+- **Human outcomes, captured automatically** (`approval_outcomes`, on): when the approval reviewer
+  escalates a command and a person answers, a denial upholds the decision and an approval
+  overturns it. The decision is found through a hash of the redacted command; the journal never
+  stores the state. `post_approval_response` observer; never touches the approval flow.
+- **`hermes verdict calibrate --tune`** (and `/verdict tune`): replays every approval threshold over
+  the human-resolved decisions; a candidate that would approve a command a person denied is
+  ineligible; proposals minimise false denies then unnecessary escalations and keep the current
+  value when nothing improves. Nothing is applied automatically. `calibrate` also reports
+  per-route accuracy (`by_route`).
+- **Completion check** (`verify_gate: off|shadow|enforce`, `pre_verify` + `done_check`): a reply that
+  describes a plan or claims a result without reporting an execution keeps the agent going; fails
+  closed to a nudge.
+- **Inbound triage** (`inbound_triage: off|shadow|enforce`, `pre_gateway_dispatch` + `inbound_triage`):
+  drops spam and unaddressed group chatter before dispatch; a message it cannot judge is dispatched.
+- **Reply grounding** (`grounding: off|shadow|mark`, `transform_llm_output` + `grounding` over this
+  turn's buffered tool results): flags replies whose stated results appear in no tool output; `mark`
+  fails closed by marking the reply unverified.
+- **Model routing** (`model_route_*`): the depth decision that routes effort can also rewrite the
+  model (quick → cheap, deep → strong); one decision, two rewrites; fails closed to the deep model
+  and refuses to engage without one.
+- **OpenAI Decisions wire format** (`openai:gpt-6-luna`): JSON state as an `input_json` part,
+  predicate/choice/score translated to and from the same validated reading; chains may mix wires.
+- **SQLite journal** (`journal.sqlite`, 0600): indexed by time and state hash; legacy
+  `journal.jsonl` / `outcomes.jsonl` imported once on first open. Rows carry the policy context and
+  a 12-hex `state_hash`. `prune` archives removed rows to `journal.pruned.jsonl` before deleting.
+- **Budgets by tag**: `tag_caps` ({tag: daily USD}) and `approval_reserve_usd`, a slice of the daily
+  cap kept for approvals so no other workflow can starve the reviewer. Purse entries and holds carry
+  the tag; older databases gain the column in place.
+- **CI**: GitHub Actions runs the suite on Python 3.11–3.14 and `plugins validate` / `doctor --ci`
+  against the targeted Hermes release.
+- README: `hermes plugins install andrexibiza/hermes-verdict`; the exfiltration example no longer
+  pipes a credential file (the validator's `read_secrets_file` caution is gone).
+- 326 tests.
+
 ## 0.7.0 — 2026-12-22
 
 Fail closed everywhere — no silent passes when a gate cannot decide.
