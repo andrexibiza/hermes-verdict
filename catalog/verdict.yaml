@@ -1,6 +1,6 @@
 name: verdict
 repo: https://github.com/andrexibiza/hermes-verdict
-sha: aa71cbc93472d2b84f2a108e0b9f753870e74cae
+sha: 12978a3fcf2aca48887b0133507cc2ebb699d000
 title: verdict — decision models for approvals, gates, files and knowledge graphs
 description: >-
   One decision-model layer for Hermes: typed questions (noul, choice, score) answered with
@@ -14,7 +14,7 @@ description: >-
   simulated with no model call. Every call goes through one gate: redaction with Hermes's
   redactor, atomic budget holds (per-call/hour/day/month/total), a decision cache, provider
   failover with a circuit breaker, a policy engine with full traces, and a journal with
-  outcome marking, Brier calibration and reliability diagrams. Every gate fails closed:
+  outcome marking, Brier calibration, reliability diagrams and an automatic threshold self-improvement loop. Every gate fails closed:
   approvals ESCALATE, the pre-tool and memory gates block, post-tool review marks the result
   unverified, effort routing raises to the deepest level, and the cron gate skips the run.
   Standard library only. Disclosure — the redacted state and questions for
@@ -29,8 +29,8 @@ tier: community
 category: tools
 requires_hermes: ">=0.23"
 docs_url: https://github.com/andrexibiza/hermes-verdict#readme
-image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/aa71cbc93472d2b84f2a108e0b9f753870e74cae/assets/banner.png
-version: "0.8.5"
+image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/12978a3fcf2aca48887b0133507cc2ebb699d000/assets/banner.png
+version: "0.8.6"
 platforms: []
 capabilities:
   provides_tools: [decide]
