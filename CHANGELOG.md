@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.7 — 2026-12-22
+
+Activation friction, observability and outcome capture.
+
+- **Activation profiles.** `hermes verdict profile [name]` prints recommended
+  `plugins.entries.verdict.settings` blocks for the opt-in gates: `observe` (shadow everything,
+  self-improvement reports only), **`guarded`** (recommended production: pre-tool enforce,
+  memory block, completion enforce, grounding mark, post-tool hint, inbound shadow,
+  self-improvement apply) and `strict` (also enforces inbound triage, self-improvement
+  report). Aliases `shadow`, `production`, `recommended` and `lockdown`. Profiles set gate
+  modes and `self_improve` only.
+- **Status dashboard.** `hermes verdict status` now shows a `gates:` line with every opt-in
+  gate's current mode, `activity (24h)` decisions/spend/cache hits, `fired (24h)` per
+  production gate tag with its verdict mix (diagnostic `probe`/`approval-test`/`eval:`/`try:`/
+  `graph:`/`sweep:` tags excluded), and `accuracy: 24h ... all-time ...` upheld/graded rates.
+  `hermes verdict stats` includes the same 24h `overview` as JSON, with per-recipe and per-tag
+  counts, spend and outcome rates.
+- **Easy outcomes for every recipe.** `hermes verdict outcome <id> upheld|overturned
+  [--choice once|deny|...]` (or the choice as a third positional token) records the human
+  choice for any recipe. Approve-family choices (`once`, `approve`, `yes`, `allow`) and
+  deny-family choices (`deny`, `no`, `block`, `reject`) feed tuning and self-improvement;
+  without a choice the outcome still grades calibration/Brier. The approval hook remains
+  automatic.
+- **Trends view.** `hermes verdict trends [days]` (or `-n days`) returns daily UTC buckets for
+  decisions, cached hits, spend and upheld/overturned outcomes with totals — JSON on stdout
+  for charts or exports.
+
 ## 0.8.6 — 2026-12-22
 
 **The decision loop now automatically evaluates itself and self-improves.** After every

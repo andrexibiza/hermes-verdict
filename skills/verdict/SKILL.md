@@ -138,15 +138,24 @@ it later approves a command a person denied (vs the base) or, after enough new e
 worse cost than the base. `self_improve: report` records proposals (and due rollbacks) without
 changing behavior; `off` disables the loop, and existing overrides stay active until reverted.
 `hermes verdict calibrate --tune` remains an advisory replay, and
-`hermes verdict self-improve [run|status|revert <recipe>]` inspects or forces the loop. The
-sample only contains commands the model escalated, and the report says so.
+`hermes verdict self-improve [run|status|revert <recipe>]` inspects or forces the loop.
+Human outcomes can be marked for any recipe: `hermes verdict outcome <id> upheld|overturned
+[--choice once|deny|...]`; approve-family choices (`once`, `approve`, `yes`, `allow`) and
+deny-family choices (`deny`, `no`, `block`, `reject`) feed tuning/self-improvement, while no
+choice grades calibration only. `hermes verdict trends [days]` returns daily UTC buckets of
+decisions, spend and uphold rate. The sample only contains commands the model escalated, and
+the report says so.
 
 ## Reading the result
 
 `decision.verdict` is the outcome, `decision.rule` names the rule that fired, `decision.because`
 explains it, and `decision.trace` lists every rule tested with its values. `hermes verdict
 explain <id>` prints the same trace for a past decision; `hermes verdict stats` shows spend,
-cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded answers against
+cache hits, operator uphold rate and a 24h overview; `hermes verdict status` shows active gate
+modes, which gates fired in the last 24h with verdict mix, spend and recent/all-time accuracy.
+`hermes verdict profile [observe|guarded|strict]` prints a recommended settings set for the
+opt-in gates (guarded is the production default; inbound triage stays shadow there because its
+enforced action drops messages). `hermes verdict calibrate` scores recorded answers against
 marked outcomes (Brier score, reliability bins per question, per-recipe and per-route accuracy and
 advisory suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned
 from evidence instead of guesses. `hermes verdict calibrate --tune` replays the approval

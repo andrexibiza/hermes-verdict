@@ -70,7 +70,7 @@ def build_gate(tmp_path, responses=(), settings_obj=None, breaker_failures=3,
                         cooldown_s=cooldown_s, now=lambda: clock["t"]),
         get_secret=get_secret,
         redact=redact,
-        version="0.8.6",
+        version="0.8.7",
         now=lambda: clock["t"],
         improver=improver,
     )

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-434%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-441%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -39,7 +39,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
 | **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
 | **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` (with `--svg` and `--tune`) · `eval` · `self-improve` · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `profile` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `trends` · `calibrate` (with `--svg` and `--tune`) · `eval` · `self-improve` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -402,7 +402,7 @@ Or pass `"recipe": "approval"` / `"recipe": "tool_gate"` for the built-in questi
 ## Under the hood
 
 ```bash
-hermes verdict status                 # chain, price, spend, cache, journal, breaker, last decision
+hermes verdict status                 # chain, price, spend, gates, 24h activity/accuracy, cache, journal, breaker, last decision
 hermes verdict recipes                # built-in and user recipes
 hermes verdict try approval state.json  # run a recipe on a state file without an integration
 hermes verdict try approval state.json --answers answers.json   # simulate the policy, no model call
@@ -515,7 +515,12 @@ resolution recipe and a custom post-tool check — live in [`examples/`](example
 
 ## Calibration and feedback
 
-`hermes verdict outcome <id> upheld|overturned` grades a decision, and `hermes verdict calibrate`
+`hermes verdict outcome <id> upheld|overturned` grades a decision (approvals escalate to a
+person and are graded automatically; any other recipe can be graded from the CLI). Add a
+choice to feed tuning and self-improvement, not only calibration:
+`hermes verdict outcome <id> overturned --choice once` (or put `once` after the outcome).
+`once`/`approve`/`yes`/`allow` count as human approvals; `deny`/`no`/`block`/`reject` count as
+denials. Without a choice the outcome grades calibration/Brier only. `hermes verdict calibrate`
 turns those grades into feedback:
 
 - **Brier score** per question and overall — how close the model's probabilities were to what
@@ -594,8 +599,23 @@ to evaluate and record proposals (and due rollbacks) without changing behavior, 
 disable the loop; an unrecognized mode falls back to `report`. Existing overrides stay active
 until reverted. The sample only contains commands the model escalated, and the report says so.
 
+**Trends and exports.** `hermes verdict trends [days]` (or `-n days`) returns daily UTC buckets
+for decisions, cached hits, spend and upheld/overturned outcomes with a `series` array and
+totals — JSON on stdout, ready to chart or export. `hermes verdict stats` carries the same
+24-hour `overview` as JSON: decisions and spend, per-recipe/per-tag counts and verdict mixes,
+and recent/all-time outcome accuracy.
+
 `hermes verdict stats` keeps the operational view: verdict/rule distribution, cache hits,
-latency percentiles, spend and uphold rate by verdict.
+latency percentiles, spend and uphold rate by verdict. `hermes verdict status` adds the live
+dashboard view:
+
+- `gates:` line showing the current mode of every opt-in gate (pre-tool, memory, verify,
+  grounding, post-tool, inbound, effort, skill router, model routing);
+- `activity (24h)` decisions, spend and cache hits;
+- `fired (24h)` per production gate/tag with its verdict mix — diagnostic tags (`probe`,
+  `approval-test`, `eval:*`, `try:*`, `graph:*`, `sweep:*`) are excluded so exercises don't
+  masquerade as live traffic;
+- `accuracy: 24h ... all-time ...` upheld/graded counts and rate for human-marked outcomes.
 
 **Thresholds against a labeled sample.** The unit tests use a fake transport; they prove the
 plumbing, not that a threshold is right for the model's real readings. `hermes verdict eval
@@ -614,6 +634,29 @@ a failed call as an error rather than a verdict. Labels are an evaluation fixtur
 ground truth; the claim stops at that sample, route and model. Add your own cases as a JSON list
 (or `{"cases": [...]}`) of `{"id", "recipe", "state", "expected"}` objects and run it the same
 way.
+
+## Activation profiles
+
+`hermes verdict profile` lists recommended settings sets for the opt-in gates; pass a name to
+get a JSON block of values under `plugins.entries.verdict.settings`:
+
+```bash
+hermes verdict profile              # all profiles
+hermes verdict profile guarded      # recommended production set (alias: production)
+```
+
+| profile | pre-tool | memory | verify | grounding | post-tool | inbound | self-improve |
+|---|---|---|---|---|---|---|---|
+| `observe` (alias `shadow`) | `shadow` | `shadow` | `shadow` | `shadow` | `shadow` | `shadow` | `report` |
+| **`guarded`** (recommended; alias `production`) | `enforce` | `block` | `enforce` | `mark` | `hint` | `shadow` | `apply` |
+| `strict` (alias `lockdown`) | `enforce` | `block` | `enforce` | `mark` | `hint` | `enforce` | `report` |
+
+Start with `observe` to journal what each gate would do, inspect `status`/`calibrate`, then
+apply `guarded`. `guarded` leaves inbound triage in shadow because its enforced action drops
+messages; `strict` enforces it. Profiles set only gate modes and `self_improve`; providers,
+budgets and default tools stay as configured. Copy the printed values into
+`plugins.entries.verdict.settings` (for example with `hermes config set`) and restart nothing —
+settings are read on every call.
 
 ## Settings
 
@@ -666,7 +709,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 434 tests, no network in tests
+.venv/bin/python -m pytest -q          # 441 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

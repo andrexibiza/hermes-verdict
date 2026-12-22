@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import profiles
 from .endpoints import CATALOG, resolve_chain
 from .recipes import (KG_TASKS, all_recipes, default_recipes_file, get as get_recipe,
                       load_user_recipes)
@@ -14,9 +15,9 @@ from .runtime import VERSION, build_gate
 from .schema import Brief, Question, Reading
 from .settings import Settings
 
-ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "sweep",
-           "log", "explain", "outcome", "stats", "calibrate", "eval", "self-improve", "cache", "prune",
-           "approval-test", "gate-cron")
+ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "profile", "file", "graph",
+           "sweep", "log", "explain", "outcome", "stats", "calibrate", "trends", "eval", "self-improve",
+           "cache", "prune", "approval-test", "gate-cron")
 
 
 def _dump(value) -> str:
@@ -25,6 +26,53 @@ def _dump(value) -> str:
 
 def _cap(value: float, label: str) -> str:
     return f"<{label} ${value:.2f}>" if value >= 0 else f"{label} off"
+
+
+def _gates_summary(settings: Settings) -> str:
+    gates = [
+        f"pre-tool={settings.pretool_gate}",
+        f"memory={settings.memory_gate}",
+        f"verify={settings.verify_gate}",
+        f"grounding={settings.grounding}",
+        f"post-tool={settings.posttool_review}",
+        f"inbound={settings.inbound_triage}",
+    ]
+    if settings.effort_enabled:
+        gates.append("effort=on")
+    if settings.skill_router_enabled:
+        gates.append("skill-router=on")
+    if settings.model_route_enabled:
+        gates.append("model-route=on")
+    return "gates: " + "  ".join(gates)
+
+
+def _fired_summary(overview: dict, limit: int = 6) -> str:
+    items = []
+    for tag, entry in (overview.get("by_tag") or {}).items():
+        if int(entry.get("window") or 0) <= 0:
+            continue
+        if tag in ("probe", "approval-test") or tag.startswith(("eval:", "try:", "graph:", "sweep:")):
+            continue
+        verdicts = " ".join(f"{key}={value}" for key, value in
+                            (entry.get("window_verdicts") or {}).items())
+        items.append((int(entry["window"]), tag, verdicts))
+    if not items:
+        return "fired (24h): none"
+    items.sort(key=lambda item: (-item[0], item[1]))
+    shown = ", ".join(f"{tag} {count}" + (f" ({verdicts})" if verdicts else "")
+                      for count, tag, verdicts in items[:limit])
+    return f"fired (24h): {shown}"
+
+
+def _accuracy_summary(overview: dict) -> str:
+    def _fmt(bucket: dict) -> str:
+        if not isinstance(bucket, dict) or not bucket.get("graded"):
+            return "none"
+        return (f"{bucket.get('upheld', 0)}/{bucket.get('graded', 0)} upheld "
+                f"({float(bucket.get('uphold_rate') or 0.0) * 100:.1f}%)")
+
+    return (f"accuracy: 24h {_fmt(overview.get('outcomes_window') or {})}  "
+            f"all-time {_fmt(overview.get('outcomes') or {})}")
 
 
 def status_text(ctx) -> str:
@@ -36,6 +84,7 @@ def status_text(ctx) -> str:
         spend = gate.purse.spend(utc_offset_hours=settings.cap_utc_offset_hours)
         cache = gate.cache.stats()
         journal = gate.journal.stats()
+        overview = gate.journal.overview(hours=24)
         lines = [
             f"verdict {VERSION}",
             "chain: " + " -> ".join(f"{route.name}:{route.model}" for route in routes),
@@ -53,6 +102,11 @@ def status_text(ctx) -> str:
             f"cache: {cache['entries']} entries (ttl {settings.cache_ttl_s:g}s)",
             f"journal: {journal['decisions']} decisions, {journal['cached']} cached, "
             f"${journal['usd_total']:.6f}",
+            _gates_summary(settings),
+            f"activity (24h): {overview['decisions_window']} decisions, "
+            f"${overview['usd_window']:.6f}, {overview['cached_window']} cached",
+            _fired_summary(overview),
+            _accuracy_summary(overview),
         ]
         if gate.breaker is not None:
             snapshot = gate.breaker.snapshot()
@@ -352,12 +406,12 @@ def explain_text(ctx, decision_id: str = "") -> str:
     return "\n".join(lines)
 
 
-def outcome_text(ctx, decision_id: str, outcome: str) -> str:
+def outcome_text(ctx, decision_id: str, outcome: str, choice: str | None = None) -> str:
     if not decision_id or not outcome:
-        return "usage: hermes verdict outcome <id> <upheld|overturned>"
+        return "usage: hermes verdict outcome <id> <upheld|overturned> [choice]"
     try:
         gate = build_gate(ctx)
-        ok = gate.journal.mark(decision_id, outcome)
+        ok = gate.journal.mark(decision_id, outcome, choice=choice)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
     if not ok:
@@ -365,7 +419,10 @@ def outcome_text(ctx, decision_id: str, outcome: str) -> str:
     improve = getattr(gate, "maybe_self_improve", None)
     if callable(improve):
         improve(trigger="cli-outcome")
-    return json.dumps({"id": decision_id, "outcome": outcome})
+    result = {"id": decision_id, "outcome": outcome}
+    if choice is not None:
+        result["choice"] = choice
+    return json.dumps(result)
 
 
 def stats_text(ctx) -> str:
@@ -373,6 +430,7 @@ def stats_text(ctx) -> str:
         gate = build_gate(ctx)
         settings = Settings.from_ctx(ctx)
         return _dump({"journal": gate.journal.stats(),
+                      "overview": gate.journal.overview(hours=24),
                       "spend": gate.purse.spend(utc_offset_hours=settings.cap_utc_offset_hours),
                       "cache": gate.cache.stats()})
     except Exception as exc:
@@ -491,6 +549,26 @@ def eval_text(ctx, path: str = "") -> str:
         return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
 
 
+def profile_text(ctx=None, text: str = "") -> str:
+    try:
+        parts = (text or "").strip().split()
+        if not parts:
+            return _dump(profiles.profile_list())
+        return _dump(profiles.get_profile(parts[0]))
+    except KeyError as exc:
+        return _dump({"error": str(exc.args[0] if exc.args else exc)})
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+
+
+def trends_text(ctx, days: int = 14) -> str:
+    try:
+        gate = build_gate(ctx)
+        return _dump(gate.journal.trends(days=days))
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
+
+
 def self_improve_text(ctx, text: str = "") -> str:
     try:
         gate = build_gate(ctx)
@@ -600,6 +678,8 @@ def setup_cli(parser) -> None:
                         help="calibrate: replay the approval thresholds over human-resolved decisions")
     parser.add_argument("--validate", action="store_true",
                         help="recipes: validate the user recipes file")
+    parser.add_argument("--choice", default=None,
+                        help="outcome: human choice that produced the decision (approve/deny family)")
     parser.add_argument("--min-age-days", type=int, default=30,
                         help="sweep files: only consider files at least this old")
     parser.add_argument("--recursive", action="store_true",
@@ -639,6 +719,8 @@ def make_cli(ctx):
                            answers=getattr(args, "answers", None))
         elif action == "recipes":
             out = recipes_text(ctx, validate=bool(getattr(args, "validate", False)))
+        elif action == "profile":
+            out = profile_text(ctx, text)
         elif action == "file":
             out = file_text(ctx, text, short=getattr(args, "short", False))
         elif action == "graph":
@@ -654,12 +736,24 @@ def make_cli(ctx):
             out = explain_text(ctx, text.strip())
         elif action == "outcome":
             parts = text.split()
-            out = outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
+            choice = getattr(args, "choice", None)
+            if choice is None and len(parts) > 2:
+                choice = parts[2]
+            out = outcome_text(ctx, parts[0] if parts else "", parts[1] if len(parts) > 1 else "",
+                               choice=choice)
         elif action == "stats":
             out = stats_text(ctx)
         elif action == "calibrate":
             out = calibrate_text(ctx, svg_path=getattr(args, "svg", None),
                                  tune=bool(getattr(args, "tune", False)))
+        elif action == "trends":
+            days = 14 if limit is None else limit
+            if limit is None and text.strip():
+                try:
+                    days = int(text.strip())
+                except ValueError:
+                    days = 14
+            out = trends_text(ctx, days)
         elif action == "eval":
             out = eval_text(ctx, text.strip())
         elif action == "self-improve":
@@ -700,6 +794,21 @@ def slash(ctx, raw: str) -> str:
         return graph_text(ctx, rest)
     if action == "recipes":
         return recipes_text(ctx)
+    if action == "profile":
+        return profile_text(ctx, rest)
+    if action == "trends":
+        try:
+            days = int(rest.strip()) if rest.strip() else 14
+        except ValueError:
+            days = 14
+        return trends_text(ctx, days)
+    if action == "outcome":
+        parts = rest.split()
+        if len(parts) < 2:
+            return "usage: /verdict outcome <id> <upheld|overturned> [choice]"
+        return outcome_text(ctx, parts[0], parts[1], choice=parts[2] if len(parts) > 2 else None)
     if action in ("self-improve", "improve"):
         return self_improve_text(ctx, rest)
-    return "usage: /verdict [status|probe <text>|log|stats|calibrate|explain <id>|recipes|graph <task> <state.json>]"
+    return ("usage: /verdict [status|probe <text>|log|stats|trends [days]|calibrate|"
+            "profile [name]|outcome <id> <upheld|overturned> [choice]|self-improve [run|status|"
+            "revert <recipe>]|explain <id>|recipes|graph <task> <state.json>]")

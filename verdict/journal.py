@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .policy import AllOf, AnyOf, AtLeast, AtMost, Not
@@ -534,4 +535,143 @@ class Journal:
             "outcomes": {"upheld": upheld, "overturned": overturned},
             "outcome_by_verdict": by_verdict_outcome,
             "uphold_rate": (upheld / graded) if graded else None,
+        }
+
+    def _outcome_records(self) -> list[dict]:
+        """Latest outcome per decision with its timestamp (for recent/trend views)."""
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT o.id, o.outcome, o.choice, o.ts FROM outcomes o JOIN "
+                "(SELECT id, MAX(rowid) AS last FROM outcomes GROUP BY id) m ON o.rowid = m.last"
+            ).fetchall()
+        return [
+            {"id": str(row["id"]), "outcome": str(row["outcome"]),
+             "choice": None if row["choice"] is None else str(row["choice"]),
+             "ts": float(row["ts"] or 0.0)}
+            for row in rows if row["outcome"] in OUTCOMES
+        ]
+
+    def overview(self, *, hours: float = 24.0, now: float | None = None) -> dict:
+        """Recent activity for status/dashboard views: per gate/recipe counts, spend and
+        outcome accuracy. ``hours`` defaults to the last day; outcomes use their mark time."""
+        now = time.time() if now is None else float(now)
+        window_hours = max(0.0, float(hours))
+        cutoff = now - window_hours * 3600.0
+        rows = self.rows()
+        by_recipe: dict[str, dict] = {}
+        by_tag: dict[str, dict] = {}
+        window_verdicts: dict[str, int] = {}
+        recent_decisions = 0
+        recent_cached = 0
+        recent_usd = 0.0
+        total_usd = 0.0
+        for row in rows:
+            ts = float(row.get("ts") or 0.0)
+            usd = float(row.get("usd") or 0.0)
+            total_usd += usd
+            recipe = str(row.get("recipe") or "manual")
+            tag = str(row.get("tag") or recipe)
+            verdict = str(row.get("verdict") or "")
+            in_window = ts >= cutoff
+            recipe_entry = by_recipe.setdefault(
+                recipe, {"decisions": 0, "window": 0, "cached_window": 0,
+                         "usd_window": 0.0, "window_verdicts": {}, "last_ts": 0.0})
+            tag_entry = by_tag.setdefault(
+                tag, {"decisions": 0, "window": 0, "window_verdicts": {}})
+            recipe_entry["decisions"] += 1
+            tag_entry["decisions"] += 1
+            if ts > recipe_entry["last_ts"]:
+                recipe_entry["last_ts"] = ts
+            if not in_window:
+                continue
+            recent_decisions += 1
+            recipe_entry["window"] += 1
+            tag_entry["window"] += 1
+            recipe_entry["usd_window"] += usd
+            recent_usd += usd
+            if row.get("cached"):
+                recent_cached += 1
+                recipe_entry["cached_window"] += 1
+            if verdict:
+                window_verdicts[verdict] = window_verdicts.get(verdict, 0) + 1
+                recipe_entry["window_verdicts"][verdict] = recipe_entry["window_verdicts"].get(verdict, 0) + 1
+                tag_entry["window_verdicts"][verdict] = tag_entry["window_verdicts"].get(verdict, 0) + 1
+
+        outcomes = self._outcome_records()
+        all_out = {"upheld": 0, "overturned": 0}
+        win_out = {"upheld": 0, "overturned": 0}
+        for record in outcomes:
+            if record["outcome"] in all_out:
+                all_out[record["outcome"]] += 1
+                if record["ts"] >= cutoff:
+                    win_out[record["outcome"]] += 1
+
+        def _finish(bucket: dict) -> dict:
+            graded = bucket["upheld"] + bucket["overturned"]
+            return {**bucket, "graded": graded,
+                    "uphold_rate": round(bucket["upheld"] / graded, 4) if graded else None}
+
+        for entry in by_recipe.values():
+            entry["usd_window"] = round(entry["usd_window"], 6)
+            entry["window_verdicts"] = dict(sorted(entry["window_verdicts"].items()))
+        for entry in by_tag.values():
+            entry["window_verdicts"] = dict(sorted(entry["window_verdicts"].items()))
+        return {
+            "window_hours": window_hours,
+            "decisions": len(rows),
+            "decisions_window": recent_decisions,
+            "cached_window": recent_cached,
+            "usd_total": round(total_usd, 6),
+            "usd_window": round(recent_usd, 6),
+            "window_verdicts": dict(sorted(window_verdicts.items())),
+            "by_recipe": dict(sorted(by_recipe.items())),
+            "by_tag": dict(sorted(by_tag.items())),
+            "outcomes": _finish(all_out),
+            "outcomes_window": _finish(win_out),
+        }
+
+    def trends(self, *, days: int = 14, now: float | None = None) -> dict:
+        """Daily UTC buckets for decisions, spend and human outcomes (for trend views/exports)."""
+        days = max(1, min(366, int(days)))
+        now = time.time() if now is None else float(now)
+        today = datetime.fromtimestamp(now, tz=timezone.utc).date()
+        dates = [(today - timedelta(days=offset)).isoformat() for offset in range(days - 1, -1, -1)]
+        buckets = {date: {"date": date, "decisions": 0, "cached": 0, "usd": 0.0,
+                          "upheld": 0, "overturned": 0} for date in dates}
+        for row in self.rows():
+            ts = float(row.get("ts") or 0.0)
+            date = datetime.fromtimestamp(ts, tz=timezone.utc).date().isoformat()
+            bucket = buckets.get(date)
+            if bucket is None:
+                continue
+            bucket["decisions"] += 1
+            bucket["usd"] += float(row.get("usd") or 0.0)
+            if row.get("cached"):
+                bucket["cached"] += 1
+        for record in self._outcome_records():
+            date = datetime.fromtimestamp(record["ts"], tz=timezone.utc).date().isoformat()
+            bucket = buckets.get(date)
+            if bucket is not None and record["outcome"] in ("upheld", "overturned"):
+                bucket[record["outcome"]] += 1
+        series = []
+        totals = {"decisions": 0, "cached": 0, "usd": 0.0, "upheld": 0, "overturned": 0}
+        for date in dates:
+            bucket = buckets[date]
+            bucket["usd"] = round(bucket["usd"], 6)
+            graded = bucket["upheld"] + bucket["overturned"]
+            bucket["graded"] = graded
+            bucket["uphold_rate"] = round(bucket["upheld"] / graded, 4) if graded else None
+            for key in totals:
+                totals[key] += bucket[key]
+            series.append(bucket)
+        totals["usd"] = round(totals["usd"], 6)
+        graded = totals["upheld"] + totals["overturned"]
+        totals["graded"] = graded
+        totals["uphold_rate"] = round(totals["upheld"] / graded, 4) if graded else None
+        return {
+            "days": days,
+            "timezone": "UTC",
+            "generated_at": datetime.fromtimestamp(now, tz=timezone.utc).isoformat(),
+            "series": series,
+            "totals": totals,
         }
