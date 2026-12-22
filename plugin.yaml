@@ -245,3 +245,13 @@ config_schema:
     type: str
     default: ""
     label: Model for deep turns (fail-closed target)
+  tag_caps:
+    type: dict
+    default: {}
+    label: Daily spend caps per call tag
+    description: "Mapping of tag to daily USD cap, e.g. {sweep: 0.05}. Tags are the journal labels (approval, tool_gate, effort, sweep:files, ...)."
+  approval_reserve_usd:
+    type: float
+    default: 0
+    label: Daily budget reserved for approvals
+    description: "Slice of the daily cap kept for approval decisions: every other tag sees the daily cap reduced by this amount, so no other workflow can starve the approval reviewer. 0 = off."

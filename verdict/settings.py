@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Mapping
 
 DEFAULTS = {
     "provider": "opencode_go", "model_name": "", "base_url": "", "usd_per_mtok": 0.0,
@@ -21,6 +22,7 @@ DEFAULTS = {
     "inbound_triage": "off", "inbound_triage_chars": 2000,
     "grounding": "off", "grounding_chars": 6000, "grounding_result_chars": 1500,
     "model_route_enabled": False, "model_route_models": (), "model_route_quick": "", "model_route_deep": "",
+    "tag_caps": {}, "approval_reserve_usd": 0.0,
 }
 
 
@@ -58,6 +60,19 @@ def _tuple(value, default) -> tuple:
     else:
         out = ()
     return out or tuple(default)
+
+
+def _tag_caps(value) -> dict:
+    """{tag: daily USD cap} from a mapping; anything else is no caps."""
+    if not isinstance(value, Mapping):
+        return {}
+    caps = {}
+    for tag, limit in value.items():
+        try:
+            caps[str(tag).strip()] = float(limit)
+        except (TypeError, ValueError):
+            continue
+    return caps
 
 
 @dataclass(frozen=True)
@@ -107,6 +122,8 @@ class Settings:
     model_route_models: tuple
     model_route_quick: str
     model_route_deep: str
+    tag_caps: dict
+    approval_reserve_usd: float
 
     @classmethod
     def from_ctx(cls, ctx) -> "Settings":
@@ -172,4 +189,6 @@ class Settings:
             model_route_models=_tuple(mapping.get("model_route_models"), ()),
             model_route_quick=str(mapping.get("model_route_quick") or "").strip(),
             model_route_deep=str(mapping.get("model_route_deep") or "").strip(),
+            tag_caps=_tag_caps(mapping.get("tag_caps")),
+            approval_reserve_usd=_float(mapping.get("approval_reserve_usd"), 0.0),
         )

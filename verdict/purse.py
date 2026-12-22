@@ -6,6 +6,9 @@ releases its hold. Cap checks and the hold insert happen inside one ``BEGIN IMME
 transaction, so concurrent callers -- in this process or another one sharing the same
 database file -- cannot race past a cap. Holds carry a timestamp and can be reaped when
 a caller died between reserve and release.
+
+Every entry and hold carries the call's tag, so a cap can be scoped to one kind of call
+(``daily:sweep``) while the global windows keep applying to everything.
 """
 from __future__ import annotations
 
@@ -30,13 +33,15 @@ CREATE TABLE IF NOT EXISTS entries (
   tokens_in INTEGER NOT NULL DEFAULT 0,
   tokens_out INTEGER NOT NULL DEFAULT 0,
   latency_ms INTEGER NOT NULL DEFAULT 0,
-  ok INTEGER NOT NULL DEFAULT 1
+  ok INTEGER NOT NULL DEFAULT 1,
+  tag TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS entries_ts ON entries(ts);
 CREATE TABLE IF NOT EXISTS holds (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
-  usd REAL NOT NULL
+  usd REAL NOT NULL,
+  tag TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS holds_ts ON holds(ts);
 """
@@ -69,6 +74,11 @@ class Purse:
         self._lock = threading.Lock()
         with self._db() as conn:
             conn.executescript(_SCHEMA)
+            # Databases created before tags existed gain the column in place.
+            for table in ("entries", "holds"):
+                columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+                if "tag" not in columns:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN tag TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def _db(self, *, immediate: bool = False):
@@ -94,17 +104,28 @@ class Purse:
             conn.close()
 
     @staticmethod
-    def _sum(conn, since: float | None = None) -> float:
-        where = " WHERE ts >= ?" if since is not None else ""
-        args = (since,) if since is not None else ()
+    def _sum(conn, since: float | None = None, tag: str = "") -> float:
+        clauses, args = [], []
+        if since is not None:
+            clauses.append("ts >= ?")
+            args.append(since)
+        if tag:
+            clauses.append("tag = ?")
+            args.append(tag)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         entries = conn.execute(f"SELECT COALESCE(SUM(usd), 0) FROM entries{where}", args).fetchone()[0]
         holds = conn.execute(f"SELECT COALESCE(SUM(usd), 0) FROM holds{where}", args).fetchone()[0]
         return float(entries) + float(holds)
 
     def reserve(self, estimate_usd: float, *, caps: Mapping[str, float],
-                utc_offset_hours: int = 0, now: float | None = None) -> int:
-        """Check every enabled cap, then record a hold. Returns the hold id."""
+                utc_offset_hours: int = 0, now: float | None = None, tag: str = "") -> int:
+        """Check every enabled cap, then record a hold. Returns the hold id.
+
+        Cap keys are a window (``per_call``, ``hourly``, ``daily``, ``monthly``, ``total``) or
+        ``<window>:<tag>`` for a cap that applies only to calls with that tag.
+        """
         estimate = max(0.0, float(estimate_usd))
+        tag = str(tag or "")
         per_call = float(caps.get("per_call", -1))
         if per_call >= 0 and estimate > per_call:
             raise BudgetError(f"estimated ${estimate:.6f} exceeds the per-call cap ${per_call:.6f}")
@@ -112,16 +133,22 @@ class Purse:
         starts = {"hourly": now - 3600.0, "daily": day_start(now, utc_offset_hours),
                   "monthly": month_start(now, utc_offset_hours), "total": None}
         labels = {"hourly": "this hour", "daily": "today", "monthly": "this month", "total": "all time"}
+        checks: list[tuple[str, float, str]] = [(window, float(caps.get(window, -1)), "") for window in WINDOWS]
+        for key, value in caps.items():
+            window, _, cap_tag = str(key).partition(":")
+            if cap_tag and cap_tag == tag and window in starts:
+                checks.append((window, float(value), tag))
         with self._lock, self._db(immediate=True) as conn:
-            for window in WINDOWS:
-                cap = float(caps.get(window, -1))
+            for window, cap, cap_tag in checks:
                 if cap < 0:
                     continue
-                spent = self._sum(conn, starts[window])
+                spent = self._sum(conn, starts[window], cap_tag)
                 if spent + estimate > cap:
+                    scope = f" for tag {cap_tag}" if cap_tag else ""
                     raise BudgetError(
-                        f"${spent + estimate:.4f} would exceed the {window} cap ${cap:.4f} ({labels[window]})")
-            cursor = conn.execute("INSERT INTO holds (ts, usd) VALUES (?, ?)", (now, estimate))
+                        f"${spent + estimate:.4f} would exceed the {window} cap ${cap:.4f} "
+                        f"({labels[window]}){scope}")
+            cursor = conn.execute("INSERT INTO holds (ts, usd, tag) VALUES (?, ?, ?)", (now, estimate, tag))
             hold_id = cursor.lastrowid
             if hold_id is None:  # pragma: no cover - sqlite always sets it for INSERT
                 raise BudgetError("could not record a spend hold")
@@ -129,15 +156,15 @@ class Purse:
 
     def settle(self, hold_id: int, *, provider: str, model: str, recipe: str, usd: float,
                tokens_in: int = 0, tokens_out: int = 0, latency_ms: int = 0,
-               ok: bool = True, now: float | None = None) -> None:
+               ok: bool = True, now: float | None = None, tag: str = "") -> None:
         now = time.time() if now is None else float(now)
         with self._lock, self._db() as conn:
             conn.execute("DELETE FROM holds WHERE id = ?", (int(hold_id),))
             conn.execute(
-                "INSERT INTO entries (ts, provider, model, recipe, usd, tokens_in, tokens_out, latency_ms, ok) "
-                "VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO entries (ts, provider, model, recipe, usd, tokens_in, tokens_out, latency_ms, ok, tag) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (now, provider, model, recipe, float(usd), int(tokens_in or 0), int(tokens_out or 0),
-                 int(latency_ms or 0), 1 if ok else 0))
+                 int(latency_ms or 0), 1 if ok else 0, str(tag or "")))
 
     def release(self, hold_id: int) -> None:
         with self._lock, self._db() as conn:

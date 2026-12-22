@@ -127,10 +127,24 @@ class Gate:
                              dry_run=dry_run, use_cache=use_cache, model=model)
 
     # -- internals --------------------------------------------------------
-    def _caps(self) -> dict:
+    def _caps(self, tag: str = "") -> dict:
+        """Every enabled cap for a call with *tag*.
+
+        ``tag_caps`` adds ``<window>:<tag>`` caps for one kind of call. ``approval_reserve_usd``
+        keeps a slice of the daily cap for approvals: other tags see the daily cap reduced by
+        the reserve, so a runaway sweep or custom recipe cannot starve the approval reviewer
+        (which would fail closed into human noise).
+        """
         s = self.settings
-        return {"per_call": s.per_call_cap_usd, "hourly": s.hourly_cap_usd,
+        caps = {"per_call": s.per_call_cap_usd, "hourly": s.hourly_cap_usd,
                 "daily": s.daily_cap_usd, "monthly": s.monthly_cap_usd, "total": s.total_cap_usd}
+        reserve = max(0.0, float(s.approval_reserve_usd))
+        if tag and tag != "approval" and reserve > 0 and caps["daily"] >= 0:
+            caps["daily"] = max(0.0, caps["daily"] - reserve)
+        for cap_tag, limit in (s.tag_caps or {}).items():
+            if str(cap_tag).strip():
+                caps[f"daily:{str(cap_tag).strip()}"] = float(limit)
+        return caps
 
     def _secret(self, name: str) -> str:
         try:
@@ -280,9 +294,9 @@ class Gate:
                 continue
             tokens = max(1, len(body) // 4)
             estimate = tokens * route.price_per_token
-            hold = self.purse.reserve(estimate, caps=self._caps(),
+            hold = self.purse.reserve(estimate, caps=self._caps(tag),
                                       utc_offset_hours=settings.cap_utc_offset_hours,
-                                      now=self._now())
+                                      now=self._now(), tag=tag)
             settled = False
             try:
                 key = self._secret(route.key_env)
@@ -344,7 +358,7 @@ class Gate:
                 latency = int(response.elapsed_ms)
                 self.purse.settle(hold, provider=route.name, model=model_used, recipe=recipe_name,
                                   usd=usd, tokens_in=tokens_in, tokens_out=tokens_out,
-                                  latency_ms=latency, now=self._now())
+                                  latency_ms=latency, now=self._now(), tag=tag)
                 settled = True
                 if self.breaker is not None:
                     self.breaker.success(route.name)

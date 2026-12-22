@@ -22,8 +22,8 @@ def _race(tmp_path, monkeypatch, slow_sum):
     if slow_sum:
         original = Purse._sum
 
-        def delayed(conn, since=None):
-            value = original(conn, since)
+        def delayed(conn, since=None, tag=""):
+            value = original(conn, since, tag)
             time.sleep(0.2)  # widen the window between the read and the insert
             return value
 
