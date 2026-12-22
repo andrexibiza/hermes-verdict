@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any, Callable
+import logging
 
 from ..runtime import build_gate
 from ..settings import Settings
@@ -32,10 +33,12 @@ class VerdictApprovalClient:
     HERMES_SKIP_ASYNC_WRAP = True
 
     def __init__(self, *, gate_factory: Callable, redact: Callable[[str], str],
-                 command_chars: int = 64000, **_kwargs: Any):
+                 command_chars: int = 64000, on_escalate: Callable[[str, str], None] | None = None,
+                 **_kwargs: Any):
         self._gate_factory = gate_factory
         self._redact = redact
         self._command_chars = int(command_chars or 64000)
+        self._on_escalate = on_escalate
         self.api_key = PLACEHOLDER[0]
         self.base_url = ""
         self.is_closed = False
@@ -61,11 +64,18 @@ class VerdictApprovalClient:
                                             context={"truncated": truncated}, **extra)
         outcome = decision.outcome
         verdict = outcome.verdict if outcome is not None else "ESCALATE"
+        if verdict == "ESCALATE" and self._on_escalate is not None and decision.decision_id:
+            # A person will now answer; remember the decision so their answer can grade it.
+            try:
+                self._on_escalate(state["command"], decision.decision_id)
+            except Exception as exc:  # never let bookkeeping break an approval
+                logging.getLogger(__name__).debug("verdict approval outcomes: %s", exc)
         return _completion(verdict, str(decision.model or model_id or ""),
                            int(decision.tokens_in), int(decision.tokens_out))
 
 
-def make_profile(ctx, *, transport=None, gate_factory: Callable | None = None, command_chars=None):
+def make_profile(ctx, *, transport=None, gate_factory: Callable | None = None, command_chars=None,
+                 on_escalate: Callable[[str, str], None] | None = None):
     """Build a ProviderProfile for auxiliary.approval (imports Hermes providers lazily)."""
     from providers import ProviderProfile
 
@@ -89,7 +99,7 @@ def make_profile(ctx, *, transport=None, gate_factory: Callable | None = None, c
                 except Exception:
                     chars = 64000
             return VerdictApprovalClient(gate_factory=factory, redact=redact,
-                                         command_chars=chars, **client_kwargs)
+                                         command_chars=chars, on_escalate=on_escalate, **client_kwargs)
 
         def resolve_api_key_secret(self):
             return PLACEHOLDER

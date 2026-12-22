@@ -10,7 +10,7 @@ def test_register_wires_every_surface():
     assert names.count("register_cli_command") == 1
     assert names.count("register_command") == 1
     assert names.count("register_middleware") == 1
-    assert names.count("register_hook") == 4
+    assert names.count("register_hook") == 5
     assert names.count("register_skill") == 1
 
     tool_call = next(call for call in ctx.calls if call[0] == "register_tool")
@@ -20,7 +20,8 @@ def test_register_wires_every_surface():
 
     hooks = [call[1][0] for call in ctx.calls if call[0] == "register_hook"]
     assert hooks.count("pre_tool_call") == 2
-    assert set(hooks) == {"pre_tool_call", "pre_llm_call", "transform_tool_result"}
+    assert set(hooks) == {"pre_tool_call", "pre_llm_call", "transform_tool_result",
+                          "post_approval_response"}
     middleware = next(call for call in ctx.calls if call[0] == "register_middleware")
     assert middleware[1][0] == "llm_request"
     cli = next(call for call in ctx.calls if call[0] == "register_cli_command")

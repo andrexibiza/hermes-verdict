@@ -183,7 +183,7 @@ class Gate:
 
     def _record(self, *, recipe: str, tag: str, reading: Reading, outcome, route: str,
                 model: str, usd: float, latency_ms: int, cached: bool, state_chars: int,
-                attempts: tuple) -> str:
+                attempts: tuple, context: Mapping, state_hash: str) -> str:
         return self.journal.record({
             "recipe": recipe, "tag": tag,
             "verdict": outcome.verdict if outcome is not None else "",
@@ -192,6 +192,8 @@ class Gate:
             "trace": [dict(step) for step in outcome.trace] if outcome is not None else [],
             "answers": dict(reading.values),
             "repairs": list(reading.repairs),
+            "context": dict(context),
+            "state_hash": state_hash,
             "provider": route, "model": model, "usd": round(usd, 8),
             "latency_ms": int(latency_ms), "cached": cached, "state_chars": state_chars,
             "attempts": [dict(attempt) for attempt in attempts],
@@ -209,6 +211,13 @@ class Gate:
         except OSError as exc:
             logger.debug("verdict: could not write payload log: %s", exc)
 
+    @staticmethod
+    def state_hash(state: Any) -> str:
+        """A non-reversible key for the redacted state, so a later human response can find
+        the decision without the journal ever storing the state itself."""
+        blob = json.dumps(state, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
     def _execute(self, brief: Brief, *, recipe: Recipe | None, context: Mapping, tag: str,
                  dry_run: bool, use_cache: bool, model: str) -> Decision:
         settings = self.settings
@@ -220,6 +229,7 @@ class Gate:
         if state_chars > settings.max_state_chars:
             raise UnsupportedBrief(
                 f"state is {state_chars} characters; max_state_chars is {settings.max_state_chars}")
+        state_hash = self.state_hash(brief.state)
         routes = resolve_chain(settings.provider, model=model or settings.model,
                                base_url=settings.base_url, usd_per_mtok=settings.usd_per_mtok)
         recipe_name = recipe.name if recipe is not None else "manual"
@@ -249,7 +259,7 @@ class Gate:
                     decision_id = self._record(
                         recipe=recipe_name, tag=tag, reading=reading, outcome=outcome,
                         route=route_name, model=model_used, usd=0.0, latency_ms=0, cached=True,
-                        state_chars=state_chars, attempts=())
+                        state_chars=state_chars, attempts=(), context=context, state_hash=state_hash)
                     return Decision(recipe=recipe_name, reading=reading, outcome=outcome,
                                     route=route_name, model=model_used, usd=0.0, latency_ms=0,
                                     cached=True, decision_id=decision_id)
@@ -350,7 +360,8 @@ class Gate:
                 decision_id = self._record(recipe=recipe_name, tag=tag, reading=reading,
                                            outcome=outcome, route=route.name, model=model_used,
                                            usd=usd, latency_ms=latency, cached=False,
-                                           state_chars=len(body), attempts=tuple(attempts))
+                                           state_chars=len(body), attempts=tuple(attempts),
+                                           context=context, state_hash=state_hash)
                 self._write_payload({"recipe": recipe_name, "tag": tag, "state": brief.state,
                                      "questions": brief.wire()["questions"], "answers": reading.raw,
                                      "provider": route.name, "model": model_used,

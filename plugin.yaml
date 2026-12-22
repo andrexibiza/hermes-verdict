@@ -188,3 +188,8 @@ config_schema:
     type: int
     default: 64000
     label: Max command characters sent to the approval reviewer
+  approval_outcomes:
+    type: bool
+    default: true
+    label: Grade escalated approvals from the human's answer
+    description: "When a person answers an approval the reviewer escalated, record upheld (they denied) or overturned (they approved) on that decision, so calibrate and tune have human-resolved samples."

@@ -4,6 +4,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from .settings import Settings
+
 logger = logging.getLogger(__name__)
 PLUGIN_ID = "verdict"
 _SKILL = Path(__file__).resolve().parent.parent / "skills" / "verdict" / "SKILL.md"
@@ -12,9 +14,15 @@ _SKILL = Path(__file__).resolve().parent.parent / "skills" / "verdict" / "SKILL.
 def _register_provider(ctx) -> None:
     try:
         from providers import list_providers, register_provider
+        from .integrations import approval_outcomes
         from .integrations.approval_provider import make_profile
         list_providers()  # force provider discovery so the runtime registration mirrors into auth
-        register_provider(make_profile(ctx))
+
+        def on_escalate(command: str, decision_id: str) -> None:
+            chars = Settings.from_ctx(ctx).approval_command_chars
+            approval_outcomes.remember(ctx, command, decision_id, command_chars=chars)
+
+        register_provider(make_profile(ctx, on_escalate=on_escalate))
         logger.info("verdict: approval provider registered")
     except Exception as exc:
         logger.warning("verdict: approval provider registration failed: %s", exc)
@@ -41,12 +49,14 @@ def _register_commands(ctx) -> None:
 
 
 def _register_integrations(ctx) -> None:
-    from .integrations import effort, memory_gate, post_tool, skill_router, tool_gate
+    from .integrations import (approval_outcomes, effort, memory_gate, post_tool, skill_router,
+                               tool_gate)
     ctx.register_middleware("llm_request", effort.make_middleware(ctx))
     ctx.register_hook("pre_tool_call", tool_gate.make_hook(ctx))
     ctx.register_hook("pre_tool_call", memory_gate.make_hook(ctx))
     ctx.register_hook("pre_llm_call", skill_router.make_hook(ctx))
     ctx.register_hook("transform_tool_result", post_tool.make_hook(ctx))
+    ctx.register_hook("post_approval_response", approval_outcomes.make_hook(ctx))
 
 
 def register(ctx) -> None:

@@ -430,9 +430,11 @@ def _reliability_svg(report: dict) -> str:
     return "\n".join(parts)
 
 
-def calibrate_text(ctx, svg_path: str | None = None) -> str:
+def calibrate_text(ctx, svg_path: str | None = None, tune: bool = False) -> str:
     try:
         gate = build_gate(ctx)
+        if tune:
+            return _dump(gate.journal.tune("approval"))
         report = gate.journal.calibration()
         if not report["samples"]:
             return ("no graded decisions yet: mark outcomes with "
@@ -526,6 +528,8 @@ def setup_cli(parser) -> None:
                         help="file/graph/sweep: print a compact verdict summary instead of the full JSON")
     parser.add_argument("--svg", default=None,
                         help="calibrate: write a reliability-diagram SVG to this path")
+    parser.add_argument("--tune", action="store_true",
+                        help="calibrate: replay the approval thresholds over human-resolved decisions")
     parser.add_argument("--validate", action="store_true",
                         help="recipes: validate the user recipes file")
     parser.add_argument("--min-age-days", type=int, default=30,
@@ -569,7 +573,8 @@ def make_cli(ctx):
         elif action == "stats":
             print(stats_text(ctx))
         elif action == "calibrate":
-            print(calibrate_text(ctx, svg_path=getattr(args, "svg", None)))
+            print(calibrate_text(ctx, svg_path=getattr(args, "svg", None),
+                                 tune=bool(getattr(args, "tune", False))))
         elif action == "cache":
             print(cache_text(ctx, text.strip() or "stats"))
         elif action == "prune":
@@ -597,6 +602,8 @@ def slash(ctx, raw: str) -> str:
         return stats_text(ctx)
     if action in ("calibrate", "cal"):
         return calibrate_text(ctx)
+    if action == "tune":
+        return calibrate_text(ctx, tune=True)
     if action in ("explain", "why"):
         return explain_text(ctx, rest.strip())
     if action == "graph":

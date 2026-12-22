@@ -16,6 +16,7 @@ DEFAULTS = {
     "posttool_review": "off", "posttool_review_tools": (), "posttool_review_chars": 2000,
     "memory_gate": "off", "memory_gate_chars": 1500,
     "recipes_file": "", "approval_command_chars": 64000,
+    "approval_outcomes": True,
 }
 
 
@@ -90,6 +91,7 @@ class Settings:
     memory_gate_chars: int
     recipes_file: str
     approval_command_chars: int
+    approval_outcomes: bool
 
     @classmethod
     def from_ctx(cls, ctx) -> "Settings":
@@ -140,4 +142,5 @@ class Settings:
             memory_gate_chars=_int(mapping.get("memory_gate_chars"), DEFAULTS["memory_gate_chars"]),
             recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
+            approval_outcomes=_bool(mapping.get("approval_outcomes"), True),
         )

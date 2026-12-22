@@ -410,6 +410,11 @@ class Journal:
                 "reliability": reliability,
                 "suggestions": suggestions[:12]}
 
+    def tune(self, recipe_name: str = "approval", *, recipes: dict | None = None) -> dict:
+        """Replay a recipe's thresholds over its human-resolved decisions (see `tuning`)."""
+        from .tuning import tune
+        return tune(self, recipe_name, recipes=recipes)
+
     def stats(self) -> dict:
         rows = self.rows()
         verdicts: dict[str, int] = {}
