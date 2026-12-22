@@ -22,13 +22,14 @@ DEFAULTS = {
     "recipes_file": "", "approval_command_chars": 64000,
     "approval_outcomes": True,
     "self_improve": "apply", "self_improve_min_graded": 5, "self_improve_min_new": 5,
-    "self_improve_max_step": 0.1,
+    "self_improve_max_step": 0.1, "self_improve_max_drift": 0.25,
     "local_first": False, "local_first_min_confidence": 0.7,
     "local_first_max_latency_ms": 1500,
     "disagreement_mode": "off",
     "disagreement_recipes": ("approval", "tool_gate", "memory_gate"),
     "verify_gate": "off", "verify_gate_chars": 6000,
     "inbound_triage": "off", "inbound_triage_chars": 2000,
+    "inbound_triage_timeout_s": 1.5, "inbound_triage_retries": 0,
     "grounding": "off", "grounding_chars": 6000, "grounding_result_chars": 1500,
     "model_route_enabled": False, "model_route_models": (), "model_route_quick": "", "model_route_deep": "",
     "tag_caps": {}, "approval_reserve_usd": 0.0,
@@ -169,6 +170,7 @@ class Settings:
     self_improve_min_graded: int
     self_improve_min_new: int
     self_improve_max_step: float
+    self_improve_max_drift: float
     local_first: bool
     local_first_min_confidence: float
     local_first_max_latency_ms: int
@@ -178,6 +180,8 @@ class Settings:
     verify_gate_chars: int
     inbound_triage: str
     inbound_triage_chars: int
+    inbound_triage_timeout_s: float
+    inbound_triage_retries: int
     grounding: str
     grounding_chars: int
     grounding_result_chars: int
@@ -249,6 +253,8 @@ class Settings:
                                              DEFAULTS["self_improve_min_new"])),
             self_improve_max_step=max(0.0, _float(mapping.get("self_improve_max_step"),
                                                    DEFAULTS["self_improve_max_step"])),
+            self_improve_max_drift=max(0.0, _float(mapping.get("self_improve_max_drift"),
+                                                    DEFAULTS["self_improve_max_drift"])),
             local_first=_bool(mapping.get("local_first"), False),
             local_first_min_confidence=min(1.0, max(0.0, _float(
                 mapping.get("local_first_min_confidence"),
@@ -262,6 +268,10 @@ class Settings:
             verify_gate_chars=_int(mapping.get("verify_gate_chars"), DEFAULTS["verify_gate_chars"]),
             inbound_triage=triage,
             inbound_triage_chars=_int(mapping.get("inbound_triage_chars"), DEFAULTS["inbound_triage_chars"]),
+            inbound_triage_timeout_s=max(0.1, _float(mapping.get("inbound_triage_timeout_s"),
+                                                      DEFAULTS["inbound_triage_timeout_s"])),
+            inbound_triage_retries=max(0, _int(mapping.get("inbound_triage_retries"),
+                                               DEFAULTS["inbound_triage_retries"])),
             grounding=grounding,
             grounding_chars=_int(mapping.get("grounding_chars"), DEFAULTS["grounding_chars"]),
             grounding_result_chars=_int(mapping.get("grounding_result_chars"), DEFAULTS["grounding_result_chars"]),

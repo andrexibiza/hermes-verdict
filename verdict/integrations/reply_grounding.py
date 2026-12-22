@@ -66,6 +66,14 @@ class TurnResults:
             self._expire()
             return list(self._turns.get(key, []))
 
+    def pop(self, turn_id: str) -> list[dict]:
+        """Return and clear a turn's results so later replies cannot reuse stale output."""
+        key = str(turn_id or "")
+        with self._lock:
+            self._expire()
+            self._stamps.pop(key, None)
+            return list(self._turns.pop(key, []))
+
     def _expire(self) -> None:
         cutoff = self._now() - self.ttl_s
         for key in [name for name, stamp in self._stamps.items() if stamp < cutoff]:
@@ -83,8 +91,11 @@ def make_tool_hook(ctx, *, buffer=None):
     def transform_tool_result(tool_name: str = "", result="", turn_id: str = "", session_id: str = "",
                               **kwargs):
         try:
-            limit = Settings.from_ctx(ctx).grounding_result_chars
-            store.add(turn_id or session_id, tool_name, str(result or ""), limit=limit)
+            settings = Settings.from_ctx(ctx)
+            if settings.grounding == "off":
+                return None
+            store.add(turn_id or session_id, tool_name, str(result or ""),
+                      limit=settings.grounding_result_chars)
         except Exception as exc:
             logger.debug("verdict grounding: could not buffer a tool result: %s", exc)
         return None
@@ -101,12 +112,12 @@ def make_hook(ctx, *, gate_factory=None, buffer=None):
             settings = Settings.from_ctx(ctx)
             if settings.grounding == "off" or not str(response_text or "").strip():
                 return None
-            results = store.get(turn_id or session_id)
+            results = store.pop(turn_id or session_id)
             if not results:
                 return None  # no tool results this turn: nothing to ground the reply against
             gate = gate_factory() if gate_factory else build_gate(ctx)
             decision = gate.run("grounding", {
-                "response": str(response_text)[: max(200, settings.grounding_chars)],
+                "response": window(str(response_text), max(200, settings.grounding_chars))[0],
                 "tool_results": results,
             }, tag="grounding")
             outcome = decision.outcome

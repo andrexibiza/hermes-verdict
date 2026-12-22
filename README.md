@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-452%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-468%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -243,22 +243,26 @@ hermes config set plugins.entries.verdict.settings.disagreement_recipes '["appro
 
 **Local/free first.** With `local_first: true`, loopback or zero-price routes are moved
 ahead of paid routes while preserving order within each group. A preferred answer is accepted
-unless there is a paid route later and it either has confidence below
-`local_first_min_confidence` (explicit confidence, noul certainty `max(p, 1-p)`, or choice
-spread) or took longer than `local_first_max_latency_ms`; then the gate records a
-`low_confidence`/`slow_response` attempt and tries the next route. A lone preferred route is
-always accepted. Confidence and latency thresholds are per call; the circuit breaker still
-tracks transport errors.
+unless there is an actually usable route later (closed breaker, credential present or optional,
+brief within limits) and it either has confidence below `local_first_min_confidence` (explicit
+confidence, `noul` certainty `max(p, 1-p)` — only when the question really is `noul`; score
+values in `[0, 1]` are not probabilities — or choice spread) or took longer than
+`local_first_max_latency_ms`; then the gate records a `low_confidence`/`slow_response` attempt
+and tries the next route. If later routes all fail, the rejected local reading is retained
+rather than turning a latency preference into an outage. Confidence and latency thresholds are
+per call; the circuit breaker still tracks transport errors.
 
 **Disagreement checks.** With `disagreement_mode: shadow` or `enforce`, a recipe named in
 `disagreement_recipes` gets a second, different route asked the same brief after the primary
-answer. `shadow` records `agree`/`disagreement`/`disagreement_unavailable` in the decision's
-`attempts` and keeps the primary verdict; `enforce` returns the recipe's fail-closed action on
-disagreement (approval → `ESCALATE`, tool/memory gate → `BLOCK`, completion → `CONTINUE`,
-grounding → `FLAG`, inbound triage → `RESPOND`, post-tool → `flag`). A failed or missing
-second route also fails closed in `enforce`; `off` makes no extra call. Disagreement checks
-bypass the decision cache for those recipes because both answers must be fresh, and every
-route call is budgeted and settled (the decision's `usd` includes both).
+answer. Routes are distinguished by `(provider, model)`, so one provider's key can drive two
+models in the chain, and failed candidates are skipped until one answers or all fail. `shadow`
+records `agree`/`disagreement`/`disagreement_unavailable` in the decision's `attempts` and keeps
+the primary verdict; `enforce` returns the recipe's fail-closed action on discrepancy
+(approval → `ESCALATE`, tool/memory gate → `BLOCK`, completion → `CONTINUE`, grounding → `FLAG`,
+inbound triage → `RESPOND`, post-tool → `flag`). A failed or missing second route also fails
+closed in `enforce`; `off` makes no extra call. Disagreement checks bypass the decision cache
+for those recipes because both answers must be fresh, and every route call is budgeted and
+settled (the decision's `usd` includes both).
 
 ### Pre-tool gate
 
@@ -353,7 +357,10 @@ it replies to the assistant, whether the sender is a bot). `SKIP` drops the mess
 dispatch — spam and bulk advertising, or group chatter that is not addressed to the assistant;
 everything else is dispatched normally. The drop is the action this gate guards: a message it
 cannot judge is always dispatched, and the failure is logged. The callback runs inline on the
-gateway's event loop and is bounded by `timeout_s`.
+gateway's event loop, so its transport uses a tighter cap by default — per-attempt
+`inbound_triage_timeout_s` (1.5s, never above `timeout_s`) and `inbound_triage_retries` (0) —
+and testing shows much longer settings multiply route × retry timeouts inline; keep the
+provider chain short for gateway deployments.
 
 ### Reply grounding
 
@@ -368,8 +375,11 @@ appear nowhere in those tool results, and in `mark` mode appends one line:
 
 > [verdict] This reply states results that are absent from this turn's tool output. Verify them before relying on them.
 
-A turn with no tool calls has nothing to ground against and is not checked. `mark` fails closed:
-when the check cannot run, the reply is marked unverified instead of passing as checked.
+A turn with no tool calls has nothing to ground against and is not checked. A turn's buffered
+results are consumed (popped) by the reply check so a later reply in the same session cannot be
+grounded against stale tool output; with `grounding: off`, tool results are not buffered at all.
+`mark` fails closed: when the check cannot run, the reply is marked unverified instead of
+passing as checked.
 
 ### File handling
 
@@ -639,8 +649,12 @@ override per cycle under hard guardrails:
 - the candidate never approves a command a person denied, never increases false denies, and
   strictly improves the tuning cost (false denies weighted 10x unnecessary escalations);
 - the threshold may move at most `self_improve_max_step` (0.1; score questions 0.25, matching
-  their grid), one active override per recipe, and only thresholds in a declarative policy —
-  never questions, rules or prompts;
+  their grid) per change and at most `self_improve_max_drift` (0.25; score 0.625) in cumulative
+  distance from the base threshold across all changes, with one active override per recipe,
+  and only thresholds in a declarative policy — never questions, rules or prompts;
+- the policy that would actually be active after the change (base + the new proposal alone)
+  is replayed before it is accepted; a candidate tuned only against the current override is
+  rejected if replacing that override would regress;
 - the override is stored in `learned.sqlite` (0600) and applied when the recipe is loaded by
   real decisions, `eval`, `calibrate`, `tune` and `try`; the base recipe is unchanged.
 
@@ -649,7 +663,8 @@ that the base policy would have refused — or, after enough new evidence, has a
 cost than the base — the override is reverted automatically and no new change is applied until
 `self_improve_min_new` further graded decisions accumulate. Every cycle and change is kept in
 `learned.sqlite`; `hermes verdict self-improve status` shows active overrides and the last run,
-`... self-improve revert <recipe>` removes one manually, and `... self-improve run` forces an
+`... self-improve revert <recipe>` removes one manually (recording the journal's current graded
+count so the same evidence is not immediately re-applied), and `... self-improve run` forces an
 evaluation and safe change (bypassing only the sample-size gates). Set `self_improve: report`
 to evaluate and record proposals (and due rollbacks) without changing behavior, or `off` to
 disable the loop; an unrecognized mode falls back to `report`. Existing overrides stay active
@@ -744,7 +759,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`); the result is sent as head and tail with the cut marked |
 | `memory_gate`, `memory_gate_chars` | `off`, `20000` | memory-write gate (`off` / `shadow` / `block`); a write is reviewed whole or blocked, never cut and approved |
 | `verify_gate`, `verify_gate_chars` | `off`, `6000` | completion check after edits (`off` / `shadow` / `enforce`); the reply is sent as head and tail so a closing test summary is never cut off |
-| `inbound_triage`, `inbound_triage_chars` | `off`, `2000` | inbound message triage (`off` / `shadow` / `enforce`) |
+| `inbound_triage`, `inbound_triage_chars`, `inbound_triage_timeout_s`, `inbound_triage_retries` | `off`, `2000`, `1.5`, `0` | inbound message triage (`off` / `shadow` / `enforce`) and its inline gateway transport cap |
 | `grounding`, `grounding_chars`, `grounding_result_chars` | `off`, `6000`, `1500` | reply grounding check (`off` / `shadow` / `mark`); each tool result is kept as head and tail |
 | `tag_caps`, `approval_reserve_usd` | `{}`, `0` | daily caps per call tag (`{sweep: 0.05}`) and the daily slice kept for approvals |
 | `recipes_file` | `""` | YAML/JSON file with custom recipes; blank = `$HERMES_HOME/verdict/recipes.yaml`; reloaded per call |
@@ -754,6 +769,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `self_improve_min_graded` | `5` | human-resolved decisions with a choice needed before a first automatic change |
 | `self_improve_min_new` | `5` | new graded decisions for that recipe required between automatic changes (and after a rollback) |
 | `self_improve_max_step` | `0.1` | largest automatic threshold move in threshold units (score questions 2.5x; `0` disables changes) |
+| `self_improve_max_drift` | `0.25` | maximum cumulative distance an active override may drift from the base threshold, even across changes (score questions 2.5x) |
 | `local_first` | `false` | prefer loopback/free routes first, falling through on low confidence or high latency |
 | `local_first_min_confidence` | `0.7` | minimum confidence for a local/free answer to win (`0` accepts any) |
 | `local_first_max_latency_ms` | `1500` | maximum local/free latency before falling through (`0` disables latency fallback) |
@@ -770,7 +786,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 452 tests, no network in tests
+.venv/bin/python -m pytest -q          # 468 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

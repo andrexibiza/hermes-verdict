@@ -302,16 +302,24 @@ class Improver:
         return {"mode": self.mode, "active": active, "runs": self.store.run_count(),
                 "last": summary}
 
-    def revert_recipe(self, recipe: str, *, trigger: str = "manual", reason: str = "manual") -> dict:
+    def revert_recipe(self, recipe: str, *, trigger: str = "manual", reason: str = "manual",
+                      journal=None) -> dict:
         state = self.store.state(recipe) or {"last_graded": 0}
+        graded = int(state["last_graded"])
+        if journal is not None:
+            try:
+                graded = len(tuning.graded_rows(journal, recipe))
+            except Exception as exc:
+                logger.warning("verdict self-improve: could not count graded rows for %s: %s",
+                               recipe, exc)
         ts = float(self.now())
         report = {"trigger": trigger, "mode": self.mode, "action": "reverted",
-                  "reverted": [{"recipe": recipe, "reason": reason, "graded": int(state["last_graded"])}],
+                  "reverted": [{"recipe": recipe, "reason": reason, "graded": graded}],
                   "applied": None, "notes": ["manual revert"]}
         run_id = self.store.record(ts=ts, trigger=trigger, mode=self.mode,
-                                   graded=int(state["last_graded"]), new_graded=0,
+                                   graded=graded, new_graded=0,
                                    action="reverted", recipe=recipe, report=report,
-                                   revert=[{"recipe": recipe, "graded": int(state["last_graded"])}])
+                                   revert=[{"recipe": recipe, "graded": graded}])
         report["run_id"] = run_id
         return report
 
@@ -339,6 +347,7 @@ class Improver:
         names = {str(row.get("recipe") or "manual") for row in journal.rows()
                  if str(row.get("id")) in outcome_rows}
         tune_reports: dict[str, dict[str, Any]] = {}
+        base_reports: dict[str, dict[str, Any]] = {}
         for name in sorted(names):
             base = recipes.get(name)
             eff = effective.get(name)
@@ -348,6 +357,11 @@ class Improver:
                 tune_reports[name] = tuning.tune(journal, name, recipes={name: eff})
             except Exception as exc:
                 logger.warning("verdict self-improve: tuning %s failed: %s", name, exc)
+                continue
+            try:
+                base_reports[name] = tuning.tune(journal, name, recipes={name: base})
+            except Exception as exc:
+                logger.warning("verdict self-improve: tuning base %s failed: %s", name, exc)
         graded = sum(int(rep.get("graded", 0)) for rep in tune_reports.values())
         last_run = self.store.last_run()
         new_graded = max(0, graded - int((last_run or {}).get("graded", 0))) if last_run else graded
@@ -383,7 +397,8 @@ class Improver:
                 return report
 
         # 2) Rank eligible proposals under the guardrails.
-        candidates = self._candidates(tune_reports, effective, recipes, force=force)
+        candidates = self._candidates(journal, tune_reports, base_reports, effective,
+                                      recipes, force=force)
         report["candidates"] = candidates
         chosen = candidates[0] if candidates else None
         if chosen is not None:
@@ -449,12 +464,14 @@ class Improver:
                           "active_counts": eff_counts, "base_counts": base_counts})
         return found
 
-    def _candidates(self, tune_reports: Mapping[str, dict[str, Any]],
+    def _candidates(self, journal, tune_reports: Mapping[str, dict[str, Any]],
+                    base_reports: Mapping[str, dict[str, Any]],
                     effective: Mapping[str, Any], base_recipes: Mapping[str, Any],
                     *, force: bool) -> list[dict[str, Any]]:
         min_graded = self.settings.self_improve_min_graded
         min_new = self.settings.self_improve_min_new
         max_step = float(self.settings.self_improve_max_step)
+        max_drift = float(self.settings.self_improve_max_drift)
         candidates: list[dict[str, Any]] = []
         for name, rep in sorted(tune_reports.items()):
             recipe = effective.get(name)
@@ -504,14 +521,41 @@ class Improver:
                     continue
                 base_matches = _matches(base_recipe.policy, str(proposal["rule"]),
                                         str(proposal["key"]), str(proposal["op"]), path)
-                base_value = _threshold_value(base_matches[0][2]) if len(base_matches) == 1 else current_value
+                if len(base_matches) != 1:
+                    continue
+                base_rule_index, base_path, base_cond = base_matches[0]
+                base_value = _threshold_value(base_cond)
+                drift_limit = max_drift * (2.5 if kind == "score" else 1.0)
+                if drift_limit <= 0 or abs(proposed_value - base_value) > drift_limit + 1e-9:
+                    continue
+                # The store keeps at most one active override per recipe. Verify the policy
+                # that would actually be active (base + this proposal alone), not the one it
+                # was tuned against (base + existing override + this proposal).
+                try:
+                    final_policy = tuning._with_threshold(base_recipe.policy, base_rule_index,
+                                                          base_path, proposed_value)
+                    final_recipe = dataclasses.replace(base_recipe, policy=final_policy)
+                    final_report = tuning.tune(journal, name, recipes={name: final_recipe})
+                except Exception:
+                    continue
+                final_counts = final_report.get("current_counts") or {}
+                base_counts = (base_reports.get(name) or {}).get("current_counts") or {}
+                if int(final_counts.get("false_approves", 0)) != 0:
+                    continue
+                if int(final_counts.get("false_denies", 0)) > int(base_counts.get("false_denies", 0)):
+                    continue
+                base_improvement = _cost(base_counts) - _cost(final_counts)
+                if base_improvement <= 0:
+                    continue
                 candidates.append({
                     "recipe": name, "rule": str(proposal["rule"]), "key": str(proposal["key"]),
                     "op": str(proposal["op"]), "path": path,
                     "current": round(current_value, 4), "proposed": round(proposed_value, 4),
                     "delta": round(delta, 4), "base_value": round(base_value, 4),
                     "graded": graded, "improvement": improvement,
-                    "current_counts": current, "proposed_counts": proposed,
+                    "base_improvement": base_improvement,
+                    "current_counts": current, "proposed_counts": final_counts,
+                    "base_counts": base_counts,
                 })
         candidates.sort(key=lambda item: (-int(item["improvement"]),
                                           0 if item["recipe"] == "approval" else 1,

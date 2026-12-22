@@ -21,13 +21,25 @@ def _state():
 
 
 def test_reading_confidence_uses_explicit_certainty_and_noul_margin():
-    assert routing.reading_confidence(Reading(values={"q": 0.55}, raw={}, spreads={}, confidences={})) == 0.55
+    noul = {"q": "noul"}
+    assert routing.reading_confidence(Reading(values={"q": 0.55}, raw={}, spreads={},
+                                              confidences={}), noul) == 0.55
     assert routing.reading_confidence(Reading(values={"q": 0.9}, raw={}, spreads={},
-                                              confidences={"q": 0.4})) == 0.4
+                                              confidences={"q": 0.4}), noul) == 0.4
     assert routing.reading_confidence(Reading(values={"c": "a"}, raw={},
                                               spreads={"c": {"a": 0.8, "b": 0.2}},
-                                              confidences={"c": 0.8})) == 0.8
-    assert routing.reading_confidence(Reading(values={"score": 2.0}, raw={}, spreads={}, confidences={})) == 1.0
+                                              confidences={"c": 0.8}),
+                                      {"c": "choice"}) == 0.8
+    # A score in [0, 1] is not a probability; without a kind hint numeric values are not guessed.
+    assert routing.reading_confidence(Reading(values={"harm": 0.5}, raw={}, spreads={},
+                                              confidences={}), {"harm": "score"}) == 1.0
+    assert routing.reading_confidence(Reading(values={"harm": 1.5}, raw={}, spreads={},
+                                              confidences={}), {"harm": "score"}) == 1.0
+    assert routing.reading_confidence(Reading(values={"q": 0.55}, raw={}, spreads={},
+                                              confidences={})) == 1.0
+    brief = Brief.build("x", {"q": Question.truth("?"), "harm": Question.rank("?", ["a", "b"])})
+    assert routing.reading_confidence(Reading(values={"q": 0.55, "harm": 0.5}, raw={},
+                                              spreads={}, confidences={}), brief=brief) == 0.55
 
 
 def test_local_first_tries_free_local_route_before_paid(tmp_path):

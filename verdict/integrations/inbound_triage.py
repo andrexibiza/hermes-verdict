@@ -8,10 +8,13 @@ normally.
 Modes: ``off`` does nothing, ``shadow`` only logs, ``enforce`` returns the skip directive.
 The guarded action here is the drop: a message the gate cannot judge is dispatched, never
 silently discarded, and the failure is logged at WARNING. The callback runs inline on the
-gateway's event loop, so it is bounded by ``timeout_s``.
+gateway's event loop, so its transport is bounded tightly: per-attempt
+``inbound_triage_timeout_s`` (never above ``timeout_s``) and
+``inbound_triage_retries`` (default 0). Keep the provider chain short for gateway use.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 from ..recipes import INBOUND_TRIAGE
@@ -30,7 +33,7 @@ def conclude(answers, chat_type):
 
 def _state(event, limit: int) -> tuple[dict, str]:
     source = getattr(event, "source", None)
-    chat_type = str(getattr(source, "chat_type", "") or "dm" or "dm")
+    chat_type = str(getattr(source, "chat_type", "") or "dm")
     text = str(getattr(event, "text", "") or "")
     state = {
         "message": text[:limit],
@@ -54,7 +57,15 @@ def make_hook(ctx, *, gate_factory=None):
             text = str(getattr(event, "text", "") or "").strip()
             if not text:
                 return None
-            gate = gate_factory() if gate_factory else build_gate(ctx)
+            if gate_factory:
+                gate = gate_factory()
+            else:
+                triage_settings = dataclasses.replace(
+                    settings,
+                    timeout_s=min(settings.timeout_s, settings.inbound_triage_timeout_s),
+                    retries=settings.inbound_triage_retries,
+                )
+                gate = build_gate(ctx, settings_override=triage_settings)
             state, chat_type = _state(event, max(200, settings.inbound_triage_chars))
             decision = gate.run("inbound_triage", state, context={"chat_type": chat_type},
                                 tag="inbound_triage")

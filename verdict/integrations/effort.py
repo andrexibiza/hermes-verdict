@@ -70,6 +70,29 @@ def model_for(verdict: str, settings: Settings) -> str:
     return ""
 
 
+def _model_takes_effort(settings: Settings, model: str) -> bool:
+    return any(str(model or "").startswith(prefix) for prefix in settings.effort_models)
+
+
+def _strip_carrier(request: dict) -> bool:
+    """Remove an existing effort carrier when rerouting to a model that rejects it."""
+    carrier = find_carrier(request)
+    if carrier is None:
+        return False
+    container, key = carrier
+    container.pop(key, None)
+    if container is not request and not container:
+        if request.get("reasoning") is container:
+            request.pop("reasoning", None)
+        else:
+            extra = request.get("extra_body")
+            if isinstance(extra, dict) and extra.get("reasoning") is container:
+                extra.pop("reasoning", None)
+                if not extra:
+                    request.pop("extra_body", None)
+    return True
+
+
 def _applies(settings: Settings, model: str, request: dict) -> tuple[bool, bool]:
     """(effort routing applies, model routing applies) for this request."""
     effort_on = False
@@ -90,19 +113,24 @@ def _fail_closed(request: dict, settings: Settings | None, effort_on: bool, rout
         return None
     new_request = copy.deepcopy(request)
     reasons = []
+    target = settings.model_route_deep if route_on and settings.model_route_deep else ""
     if effort_on and settings.effort_levels:
-        carrier = find_carrier(new_request)
-        if carrier is not None:
-            container, key = carrier
-            deepest = settings.effort_levels[-1]
-            if container[key] != deepest:
-                reasons.append(f"effort {container[key]}->{deepest}")
-                container[key] = deepest
-    if route_on and settings.model_route_deep:
+        if target and not _model_takes_effort(settings, target):
+            if _strip_carrier(new_request):
+                reasons.append(f"effort stripped for model {target}")
+        else:
+            carrier = find_carrier(new_request)
+            if carrier is not None:
+                container, key = carrier
+                deepest = settings.effort_levels[-1]
+                if container[key] != deepest:
+                    reasons.append(f"effort {container[key]}->{deepest}")
+                    container[key] = deepest
+    if target:
         current = str(new_request.get("model") or "")
-        if current != settings.model_route_deep:
-            reasons.append(f"model {current}->{settings.model_route_deep}")
-            new_request["model"] = settings.model_route_deep
+        if current != target:
+            reasons.append(f"model {current}->{target}")
+            new_request["model"] = target
     if not reasons:
         return None
     return {"request": new_request, "source": "verdict", "reason": f"{', '.join(reasons)} (fail closed)"}
@@ -130,17 +158,23 @@ def make_middleware(ctx, *, gate_factory=None):
             verdict = decision.outcome.verdict
             new_request = copy.deepcopy(request)
             reasons = []
+            target = model_for(verdict, settings) if route_on else ""
+            rerouting = bool(target and target != new_request.get("model"))
             if effort_on:
-                container, key = find_carrier(new_request)
-                chosen = level_for(verdict, settings.effort_levels)
-                if container[key] != chosen:
-                    reasons.append(f"effort {container[key]}->{chosen}")
-                    container[key] = chosen
-            if route_on:
-                target = model_for(verdict, settings)
-                if target and target != new_request.get("model"):
-                    reasons.append(f"model {new_request.get('model')}->{target}")
-                    new_request["model"] = target
+                if rerouting and not _model_takes_effort(settings, target):
+                    if _strip_carrier(new_request):
+                        reasons.append(f"effort stripped for model {target}")
+                else:
+                    carrier = find_carrier(new_request)
+                    if carrier is not None:
+                        container, key = carrier
+                        chosen = level_for(verdict, settings.effort_levels)
+                        if container[key] != chosen:
+                            reasons.append(f"effort {container[key]}->{chosen}")
+                            container[key] = chosen
+            if rerouting:
+                reasons.append(f"model {new_request.get('model')}->{target}")
+                new_request["model"] = target
             if not reasons:
                 return None
             return {"request": new_request, "source": "verdict",

@@ -7,33 +7,38 @@ description: >-
   calibrated probabilities by a failover chain (OpenCode Go Jev/Gemini Decision, TypeSafe Jev,
   local Ollama, or any compatible HTTPS endpoint), plus declarative policies and a decision
   journal. Adds a `decide` tool, the `hermes verdict` CLI and `/verdict` command, and native
-  integrations: smart approvals, per-turn reasoning-effort routing, a pre-tool safety gate,
-  post-tool result review, a memory-write gate, a cron wake gate, an advisory skill router,
-  file classification and cleanup, a directory cleanup sweep, and knowledge-graph recipes
-  (type, ingest, assert, merge, conflict, maintain). Custom recipes live in YAML and can be
-  simulated with no model call. Every call goes through one gate: redaction with Hermes's
-  redactor, atomic budget holds (per-call/hour/day/month/total), a decision cache, provider
-  failover with a circuit breaker, a policy engine with full traces, and a journal with
-  outcome marking, Brier calibration, reliability diagrams, outcome trends, activation profiles and an automatic threshold self-improvement loop. Every gate fails closed:
-  approvals ESCALATE, the pre-tool and memory gates block, post-tool review marks the result
-  unverified, effort routing raises to the deepest level, and the cron gate skips the run.
-  Standard library only. Disclosure — the redacted state and questions for
-  each decision leave the machine for the selected provider (api.opencode.ai by default;
-  api.typesafe.ai, a local Ollama or your own HTTPS endpoint if configured) and are billed to
-  your account there (local is free); API keys are secret settings sent only to their own
-  host; the journal (answers, verdict, trace, cost — never the state), spend ledger and cache
-  are written under plugin-data/verdict; an opt-in payload log (off by default, mode 0600)
-  stores the redacted requests.
+  integrations: smart approvals, per-turn reasoning-effort and model routing, a pre-tool safety
+  gate, post-tool result review, a memory-write gate, a completion check after edits, inbound
+  message triage, a reply grounding check, a cron wake gate, an advisory skill router, file
+  classification and cleanup, a directory cleanup sweep, and knowledge-graph recipes (type,
+  ingest, assert, merge, conflict, maintain). Custom recipes live in YAML and can be simulated
+  with no model call. Every call goes through one gate: redaction with Hermes's redactor,
+  atomic budget holds (per-call/hour/day/month/total and per tag), a decision cache, provider
+  failover with a circuit breaker, an opt-in local/free-first route preference with fallback on
+  confidence or latency, optional second-route disagreement checks, a policy engine with full
+  traces, and a journal with outcome marking, Brier calibration, reliability diagrams, outcome
+  trends, activation profiles and an automatic threshold self-improvement loop. Every gate
+  fails closed: approvals ESCALATE, the pre-tool and memory gates block, tool and memory
+  disagreement blocks, completion nudges a continue, grounding flags the reply, inbound triage
+  dispatches an unjudged message, post-tool review marks the result unverified, effort routing
+  raises to the deepest level, and the cron gate skips the run. Standard library only.
+  Disclosure — the redacted state and questions for each decision leave the machine for the
+  selected provider (opencode.ai by default; api.typesafe.ai, api.openai.com/v1/decisions, a
+  local Ollama or your own HTTPS endpoint if configured) and are billed to your account there
+  (local is free); API keys are secret settings sent only to their own host; the journal
+  (answers, verdict, trace, cost — never the state), spend ledger and cache are written under
+  plugin-data/verdict; an opt-in payload log (off by default, mode 0600) stores the redacted
+  requests.
 maintainer: andrexibiza
 tier: community
 category: tools
 requires_hermes: ">=0.23"
 docs_url: https://github.com/andrexibiza/hermes-verdict#readme
 image: https://raw.githubusercontent.com/andrexibiza/hermes-verdict/34243f96069c12a524c205a7b3647136663b2a5f/assets/banner.png
-version: "0.8.8"
+version: "0.8.9"
 platforms: []
 capabilities:
   provides_tools: [decide]
-  provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result]
+  provides_hooks: [pre_tool_call, pre_llm_call, transform_tool_result, transform_llm_output, post_approval_response, pre_verify, pre_gateway_dispatch]
   provides_middleware: [llm_request]
   requires_env: []

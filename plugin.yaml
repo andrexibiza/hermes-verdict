@@ -1,5 +1,5 @@
 name: verdict
-version: 0.8.8
+version: 0.8.9
 manifest_version: 2
 api_version: 1
 description: >-
@@ -220,6 +220,11 @@ config_schema:
     default: 0.1
     label: Maximum threshold movement per change
     description: "Largest automatic threshold move in threshold units (score questions are allowed 2.5x this, matching their 0.25 grid). Larger proposals are skipped; 0 disables automatic changes."
+  self_improve_max_drift:
+    type: float
+    default: 0.25
+    label: Maximum cumulative drift from the base threshold
+    description: "Total distance an automatic override may move a threshold from its base value, even across several changes (score questions 2.5x). 0 disables changes."
   local_first:
     type: bool
     default: false
@@ -266,6 +271,16 @@ config_schema:
     type: int
     default: 2000
     label: Message characters sent to the triage
+  inbound_triage_timeout_s:
+    type: float
+    default: 1.5
+    label: Inbound triage timeout (seconds)
+    description: "Per-attempt timeout for the inline gateway hook, capped at timeout_s. Keep this small because triage runs on the gateway event loop."
+  inbound_triage_retries:
+    type: int
+    default: 0
+    label: Inbound triage retries
+    description: "Transport retries per route for inline triage. Default 0 avoids multiplying event-loop stalls during provider outages."
   grounding:
     type: str
     choices: ["off", shadow, mark]

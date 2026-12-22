@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.8.9 — 2026-12-22
+
+Fixes for the 0.8.8 review (self-improve replay, routing and accounting edges, hook hygiene,
+and catalog sync).
+
+- **Self-improvement verifies the policy it will activate.** Each candidate is now replayed as
+  base + the new proposal alone before being accepted, so replacing an active override cannot
+  silently ship a policy that was only safe with the old override still present.
+  `self_improve_max_drift` (default `0.25`; score questions `0.625`) bounds cumulative distance
+  from the base threshold across successive changes. Manual `self-improve revert` records the
+  journal's current graded count so the same evidence is not immediately re-applied.
+- **Routing edge cases.** `reading_confidence` only derives `max(p, 1-p)` for questions actually
+  typed `noul`, so scores in `[0, 1]` no longer trigger spurious paid fallbacks.
+  `local_first` counts only usable alternatives (closed breaker, available credential, brief
+  within limits) and retains a rejected local reading if later routes fail instead of raising
+  an availability outage. Disagreement checks key routes by `(provider, model)` so one key can
+  drive two models, and try later candidates after a missing key, HTTP error or other failure.
+- **Budget accounting.** The approval reserve applies to untagged calls (`tag=""`) as well as
+  other non-approval tags. An unreadable 200 response without usage is billed from the request
+  token estimate, not the response body size (which under-billed on tiny error pages and could
+  over-bill or trip caps on large garbage responses).
+- **Hook fixes.** Reply grounding pops a turn's buffered tool results when consumed (no stale
+  session fallback), does not buffer at all when `grounding: off`, and sends long replies as
+  head and tail instead of slicing off the conclusion. Effort middleware strips an existing
+  effort carrier when model routing moves to a target outside `effort_models`. Inbound triage
+  gains tighter inline-gateway defaults (`inbound_triage_timeout_s` 1.5s and
+  `inbound_triage_retries` 0, capped by `timeout_s`) and fixes the `"dm"` default typo.
+- **Catalog sync.** `catalog/verdict.yaml` now lists all seven hooks, corrects the default
+  provider host to `opencode.ai`, and includes OpenAI Decisions (`api.openai.com/v1/decisions`)
+  in the disclosure/provider list; tests assert the catalog matches the manifest.
+
 ## 0.8.8 — 2026-12-22
 
 The remaining activation, routing, examples and distribution opportunities.

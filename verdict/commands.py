@@ -590,7 +590,7 @@ def self_improve_text(ctx, text: str = "") -> str:
             active = {item["recipe"] for item in improver.store.active_overrides()}
             if recipe not in active:
                 return _dump({"error": f"no active override for {recipe!r}"})
-            return _dump(improver.revert_recipe(recipe, trigger="cli", reason="manual"))
+            return _dump(improver.revert_recipe(recipe, trigger="cli", reason="manual", journal=gate.journal))
         if command in ("run", "now"):
             return _dump(gate.self_improve(trigger="cli", force=True))
         return "usage: hermes verdict self-improve [run|status|revert <recipe>]"

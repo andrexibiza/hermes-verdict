@@ -13,7 +13,7 @@ from .purse import Purse
 from .settings import Settings
 from .transport import HttpTransport
 
-VERSION = "0.8.8"
+VERSION = "0.8.9"
 
 
 def get_secret(name: str) -> str:
@@ -39,8 +39,8 @@ def _private_directory(directory: Path) -> None:
 
 
 def build_gate(ctx, *, data_dir=None, transport=None, get_secret_fn=None,
-               version: str = VERSION, now=None) -> Gate:
-    settings = Settings.from_ctx(ctx)
+               version: str = VERSION, now=None, settings_override: Settings | None = None) -> Gate:
+    settings = settings_override or Settings.from_ctx(ctx)
     directory = Path(data_dir) if data_dir is not None else _default_data_dir()
     _private_directory(directory)
 

@@ -14,7 +14,7 @@ def manifest():
 def test_manifest_identity_and_surfaces():
     m = manifest()
     assert m["name"] == "verdict"
-    assert m["version"] == "0.8.8"
+    assert m["version"] == "0.8.9"
     assert m["manifest_version"] == 2
     assert m["provides_tools"] == ["decide"]
     assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call", "transform_tool_result",
@@ -59,3 +59,17 @@ def test_tool_recipe_is_an_open_string():
 
 def test_skill_document_exists():
     assert (ROOT / "skills" / "verdict" / "SKILL.md").exists()
+
+
+def test_catalog_capabilities_and_disclosure_match_the_manifest():
+    catalog = yaml.safe_load((ROOT / "catalog" / "verdict.yaml").read_text(encoding="utf-8"))
+    manifest_data = manifest()
+    assert catalog["version"] == manifest_data["version"]
+    caps = catalog["capabilities"]
+    assert caps["provides_tools"] == manifest_data["provides_tools"]
+    assert caps["provides_hooks"] == manifest_data["provides_hooks"]
+    assert caps["provides_middleware"] == manifest_data["provides_middleware"]
+    disclosure = catalog["description"]
+    assert "api.opencode.ai" not in disclosure
+    assert "opencode.ai by default" in disclosure
+    assert "api.openai.com/v1/decisions" in disclosure

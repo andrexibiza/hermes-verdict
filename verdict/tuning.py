@@ -130,6 +130,24 @@ def _cost(counts: dict) -> tuple:
     return (counts["false_denies"] * 10 + counts["unnecessary_escalations"], counts["false_denies"])
 
 
+def graded_rows(journal, recipe_name: str) -> list[dict]:
+    """Human-resolved decisions for *recipe_name* whose choice is an approve/deny family."""
+    outcome_rows = journal.outcome_rows()
+    rows: list[dict] = []
+    for row in journal.rows():
+        if row.get("recipe") != recipe_name:
+            continue
+        entry = outcome_rows.get(str(row.get("id")))
+        choice = (entry or {}).get("choice")
+        if choice is None or not isinstance(row.get("answers"), dict):
+            continue
+        if choice in APPROVE_CHOICES:
+            rows.append({**row, "human": "approve"})
+        elif choice in DENY_CHOICES:
+            rows.append({**row, "human": "deny"})
+    return rows
+
+
 def tune(journal, recipe_name: str, *, recipes: dict | None = None,
          loader: Callable[[str], Any] | None = None) -> dict:
     """Replay *recipe_name*'s thresholds over its human-resolved decisions.
@@ -155,19 +173,7 @@ def tune(journal, recipe_name: str, *, recipes: dict | None = None,
         report["note"] = (f"recipe {recipe_name!r} has no pass/defer/block vocabulary to replay "
                           f"(verdicts: {sorted(vocabulary)})")
         return report
-    outcome_rows = journal.outcome_rows()
-    rows: list[dict] = []
-    for row in journal.rows():
-        if row.get("recipe") != recipe_name:
-            continue
-        entry = outcome_rows.get(str(row.get("id")))
-        choice = (entry or {}).get("choice")
-        if choice is None or not isinstance(row.get("answers"), dict):
-            continue
-        if choice in APPROVE_CHOICES:
-            rows.append({**row, "human": "approve"})
-        elif choice in DENY_CHOICES:
-            rows.append({**row, "human": "deny"})
+    rows = graded_rows(journal, recipe_name)
     report["graded"] = len(rows)
     report["human_approved"] = sum(1 for row in rows if row["human"] == "approve")
     report["human_denied"] = sum(1 for row in rows if row["human"] == "deny")
