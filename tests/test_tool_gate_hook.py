@@ -67,12 +67,13 @@ def test_errors_still_block_when_the_old_open_key_is_set():
     assert result["action"] == "block" and "could not review" in result["message"]
 
 
-def test_terminal_review_sends_the_command_not_every_argument():
+def test_terminal_review_sends_the_command_and_the_fields_that_change_what_it_means():
     gate = FakeGate(decision("ALLOW", "default", ""))
     hook = tool_gate.make_hook(ctx(), gate_factory=lambda: gate)
     hook(tool_name="terminal", args={"command": "ls -la", "timeout": 30, "background": True,
-                                    "description": "list files"})
-    assert gate.calls[0][2] == {"tool": "terminal", "arguments": {"command": "ls -la", "timeout": 30}}
+                                    "workdir": "/srv/prod", "description": "list files"})
+    assert gate.calls[0][2] == {"tool": "terminal", "arguments": {"command": "ls -la", "timeout": 30,
+                                                                 "background": True, "workdir": "/srv/prod"}}
 
 
 def test_other_tools_send_their_arguments_whole():

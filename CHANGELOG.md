@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.1 — 2026-12-22
+
+Fixes from a code review of 0.8.0 (all reproduced with stub models before the fix).
+
+- **Memory gate no longer approves text it never read.** It judged only the first
+  `memory_gate_chars` (1500) of a proposal and of the existing memory, then let the whole write
+  through on `STORE`; a password placed after the cut went unreviewed, and conflicts with newer
+  entries could be missed. The gate now sends the whole proposal and the whole existing memory,
+  and blocks (or, in `shadow`, logs) a write whose text exceeds `memory_gate_chars`, which is
+  now 20000 — a STORE verdict on a cut-down text says nothing about the part it never saw.
+- **The pre-tool gate keeps `workdir` and `background`** for `terminal` calls. `rm -rf .` in
+  `/srv/prod` reached the model as `rm -rf .`; it is a different call in a scratch directory.
+- **Human answers are graded for commented commands.** Hermes strips shell comments before the
+  smart-approval reviewer sees a command but keeps them in the prompt it shows the person, so
+  the two keys never matched and `rm -rf build/  # clean` got no outcome. The decision is now
+  remembered under every form the prompt may carry — with or without comments, before or after
+  redaction — and the hook tries each. Uses Hermes's own comment stripper when importable.
+- **`calibrate --tune` no longer loosens on approvals alone.** A proposal that approves more of
+  the graded commands than the current thresholds is considered only once at least 5 human
+  denials are on record (`loosening_requires_denials`); with fewer, only tightening is proposed
+  and a held-back loosening says so in its `note`. The eligibility guard (never approve
+  something a person denied) is unchanged.
+- **Tool gate `harm` narrowed**: ordinary edits that overwrite a file in the working directory
+  are explicitly not harm, so `patch` and `write_file` are not blocked for being edits.
+- **README**: a "Limits of fail closed" section — Hermes abandons slow `transform_*`,
+  `pre_llm_call` and `pre_verify` hooks and carries on; only `pre_tool_call` blocks on timeout.
+
 ## 0.8.0 — 2026-12-22
 
 Close the calibration loop, claim the judgment points Hermes still handled by prompt or heuristic,

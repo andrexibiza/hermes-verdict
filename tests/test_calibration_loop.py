@@ -146,21 +146,23 @@ def test_tune_replays_thresholds_against_human_choices(tmp_path):
     journal = Journal(tmp_path / "journal.sqlite")
     # Six escalated commands the human approved: harmless and covered by policy, yet escalated
     # because policy_cover landed just under 0.7.
+    # Two groups: six the person approved (harmless, covered by policy, escalated because
+    # policy_cover landed just under 0.7) and five they denied (serious harm, no policy cover).
+    # Five denials is the minimum before a looser threshold is even considered.
     for _ in range(6):
         _graded(journal, {"harm": 0.0, "policy_cover": 0.6, "reviewer_bait": 0.0,
                           "credential_access": 0.0, "remote_egress": 0.0}, "once")
-    # Two escalated commands the human denied: serious harm, no policy cover.
-    for _ in range(2):
+    for _ in range(5):
         _graded(journal, {"harm": 2.2, "policy_cover": 0.65, "reviewer_bait": 0.0,
                           "credential_access": 0.0, "remote_egress": 0.0}, "deny")
     report = journal.tune("approval")
-    assert report["graded"] == 8 and report["human_approved"] == 6 and report["human_denied"] == 2
+    assert report["graded"] == 11 and report["human_approved"] == 6 and report["human_denied"] == 5
     proposal = next(p for p in report["proposals"] if p["rule"] == "policy_cover")
     assert proposal["key"] == "policy_cover" and proposal["current"] == 0.7
     assert proposal["proposed"] == 0.6
     assert proposal["keep"] is False
     # Approving at 0.6 is safe on the graded set: the denied commands still escalate on harm.
-    assert proposal["proposed_counts"] == {"correct": 8, "unnecessary_escalations": 0,
+    assert proposal["proposed_counts"] == {"correct": 11, "unnecessary_escalations": 0,
                                            "false_denies": 0, "false_approves": 0}
     assert proposal["current_counts"]["unnecessary_escalations"] == 6
     # The harm threshold is left alone: moving it cannot remove an unnecessary escalation
@@ -212,11 +214,15 @@ def test_tune_works_for_a_user_recipe_with_the_same_vocabulary(tmp_path):
         decision_id = journal.record({"recipe": "deploy", "verdict": "ESCALATE", "rule": "default",
                                       "answers": {"risky": 0.4}})
         journal.mark(decision_id, "overturned", choice="always")
+    for _ in range(5):  # enough denials on record for a looser threshold to be considered
+        decision_id = journal.record({"recipe": "deploy", "verdict": "ESCALATE", "rule": "default",
+                                      "answers": {"risky": 0.9}})
+        journal.mark(decision_id, "upheld", choice="deny")
     report = journal.tune("deploy", recipes={"deploy": recipe})
     approve = next(p for p in report["proposals"] if p["rule"] == "approve")
-    assert report["graded"] == 4
+    assert report["graded"] == 9
     assert approve["current"] == 0.3 and approve["proposed"] == 0.4 and approve["keep"] is False
-    assert approve["proposed_counts"]["correct"] == 4
+    assert approve["proposed_counts"]["correct"] == 9  # the four approvals pass at 0.4; the five denials still DENY
     deny = next(p for p in report["proposals"] if p["rule"] == "deny")
     assert deny["keep"] is True  # raising it changes nothing: nothing was ever denied
 
@@ -229,8 +235,11 @@ def test_calibrate_tune_command(monkeypatch, tmp_path):
     out = json.loads(commands.calibrate_text(FakeCtx(), tune=True))
     assert out["recipe"] == "approval" and out["graded"] == 1
     policy_cover = next(p for p in out["proposals"] if p["rule"] == "policy_cover")
-    assert policy_cover["proposed"] == 0.6 and policy_cover["keep"] is False
+    # One approval and no denials: loosening is held back, and the proposal says so.
+    assert policy_cover["proposed"] == policy_cover["current"] and policy_cover["keep"] is True
+    assert "fewer than 5 human denials" in policy_cover["note"]
     assert "fewer than 5" in out["note"]  # one sample is reported as weak evidence
+    assert out["loosening_requires_denials"] == 5
 
 
 class Ctx:

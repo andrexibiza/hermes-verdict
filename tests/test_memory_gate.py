@@ -133,11 +133,14 @@ def test_target_user_reads_user_profile(tmp_path):
     assert gate.calls[0][2]["existing"] == "User profile entry."
 
 
-def test_text_is_truncated(tmp_path):
+def test_oversized_text_is_blocked_not_cut(tmp_path):
+    # The gate reviews the whole proposal or none of it: a STORE verdict on a cut-down text
+    # would say nothing about the part the model never saw.
     gate = FakeGate(decision("STORE"))
     hook = memory_gate.make_hook(ctx(memory_gate_chars=200), gate_factory=lambda: gate)
-    hook(tool_name="memory", args={"action": "add", "content": "x" * 900})
-    assert len(gate.calls[0][2]["proposal"]) == 200
+    result = hook(tool_name="memory", args={"action": "add", "content": "x" * 900})
+    assert result["action"] == "block" and "could not review this write fully" in result["message"]
+    assert gate.calls == []
 
 
 def test_errors_fail_closed_in_block_mode(tmp_path):

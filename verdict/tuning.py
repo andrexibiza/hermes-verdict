@@ -28,6 +28,22 @@ DENY_CHOICES = frozenset({"deny", "denied", "no", "block", "reject", "reject_onc
 
 COUNTS = ("correct", "unnecessary_escalations", "false_denies", "false_approves")
 
+# A proposal that approves more of the graded commands than the current thresholds do is a
+# loosening, and is offered only once this many human denials are on record. The eligibility
+# guard rejects candidates that approve a command a person denied, so with few denials almost
+# nothing holds a loosening back; approvals alone are not evidence that a lower bar is safe.
+MIN_DENIALS_FOR_LOOSENING = 5
+
+
+def _passed(policy: Policy, rows: list[dict]) -> int:
+    """How many of *rows* the policy passes (approves) on its own."""
+    total = 0
+    for row in rows:
+        outcome = policy.run(Reading(values=dict(row["answers"]), raw={}, spreads={}, confidences={}),
+                             dict(row.get("context") or {}))
+        total += _classify(outcome.verdict) == "pass"
+    return total
+
 
 def thresholds(rules) -> list[tuple[tuple, AtLeast | AtMost | Between]]:
     """Every numeric threshold in the rules, as (path, condition). A path descends through
@@ -166,28 +182,41 @@ def tune(journal, recipe_name: str, *, recipes: dict | None = None,
     questions = recipe.ask({}) if recipe.build_questions is None else recipe.questions
     current_counts = _score(policy, rows)
     report["current_counts"] = current_counts
+    current_passed = _passed(policy, rows)
+    report["loosening_requires_denials"] = MIN_DENIALS_FOR_LOOSENING
+    may_loosen = report["human_denied"] >= MIN_DENIALS_FOR_LOOSENING
     kinds = {qid: question.kind for qid, question in questions.items()}
     for rule_index, rule in enumerate(policy.rules):
         for path, cond in thresholds([rule]):
             current = float(cond.value) if hasattr(cond, "value") else float(cond.low)
             rejected = 0
+            blocked_loosenings = 0
             best: tuple | None = None
             for candidate in _grid(current, kinds.get(cond.key, "noul")):
-                counts = _score(_with_threshold(policy, rule_index, path, candidate), rows)
+                trial = _with_threshold(policy, rule_index, path, candidate)
+                counts = _score(trial, rows)
                 if counts["false_approves"]:
                     rejected += 1
+                    continue
+                if not may_loosen and _passed(trial, rows) > current_passed:
+                    blocked_loosenings += 1  # would approve more than today; too few denials to risk it
                     continue
                 rank = (_cost(counts), abs(candidate - current))
                 if best is None or rank < best[0]:
                     best = (rank, candidate, counts)
-            if best is None:  # every candidate approves something a person denied
+            if best is None:  # every candidate approves something a person denied, or loosens without enough denials
                 best = ((_cost(current_counts), 0.0), current, current_counts)
             _, proposed, proposed_counts = best
-            report["proposals"].append({
+            proposal = {
                 "rule": rule.name, "key": cond.key, "op": type(cond).__name__.lower(),
                 "current": round(current, 4), "proposed": round(proposed, 4),
                 "keep": abs(proposed - current) < 1e-9,
                 "current_counts": current_counts, "proposed_counts": proposed_counts,
                 "rejected_candidates": rejected,
-            })
+            }
+            if blocked_loosenings and proposal["keep"]:
+                proposal["note"] = (f"looser thresholds were not considered: fewer than "
+                                    f"{MIN_DENIALS_FOR_LOOSENING} human denials on record "
+                                    f"({report['human_denied']}); only tightening is proposed")
+            report["proposals"].append(proposal)
     return report

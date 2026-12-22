@@ -18,7 +18,7 @@ def test_defaults():
     assert s.skill_router_roster == 12
     assert s.posttool_review == "off" and s.posttool_review_tools == ()
     assert s.posttool_review_chars == 2000 and s.recipes_file == ""
-    assert s.memory_gate == "off" and s.memory_gate_chars == 1500
+    assert s.memory_gate == "off" and s.memory_gate_chars == 20000
 
 
 def test_mapping_coercions():

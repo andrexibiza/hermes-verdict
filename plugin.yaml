@@ -1,5 +1,5 @@
 name: verdict
-version: 0.8.0
+version: 0.8.1
 manifest_version: 2
 api_version: 1
 description: >-
@@ -182,9 +182,9 @@ config_schema:
     description: "Reviews `memory` tool writes with the memory_gate recipe: shadow logs, block stops sensitive or conflicting writes."
   memory_gate_chars:
     type: int
-    default: 1500
+    default: 20000
     label: Memory-gate text limit
-    description: "Characters of the proposal and existing memory sent to the reviewer."
+    description: "A write is reviewed whole, or not at all: a proposal or existing memory longer than this is blocked, never cut and approved."
   recipes_file:
     type: str
     default: ""

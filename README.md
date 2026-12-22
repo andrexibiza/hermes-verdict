@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-356%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-369%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -263,6 +263,9 @@ on every turn. With `memory_gate` on, a `pre_tool_call` hook sends each write to
 in `block` mode stops a `BLOCK` (sensitive material) or `CONFLICT` (contradicts what is already
 remembered) with a message telling the model to reconcile or leave it out. Removals and reads are
 never gated. `block` is fail-closed: only `STORE` lets the write through — `SKIP`, `REVIEW`, `BLOCK`, `CONFLICT` and any error block it with an explanation; `shadow` only logs.
+The model judges the whole proposal against the whole existing memory or nothing is sent: a
+proposal or an existing file longer than `memory_gate_chars` (20000) is blocked with a message
+naming the limit, never cut to fit and approved on the part it saw.
 
 ### Completion check
 
@@ -422,6 +425,17 @@ hermes verdict prune                  # journal retention, expired cache rows, s
 - **Budgets** — caps: `per_call_cap_usd` (0.05), `hourly_cap_usd` (-1), `daily_cap_usd` (0.5), `monthly_cap_usd` (-1), `total_cap_usd` (5.0). Negative disables a cap; `0` blocks every call.
 - **Policy trace** — every rule tested is recorded (`matched`, `detail`, `guard`), so `explain` shows exactly why a verdict was reached and which values were compared.
 
+### Limits of fail closed
+
+"Fail closed" is bounded by what Hermes does with a hook it cannot finish. Hermes blocks on a
+`pre_tool_call` hook that times out, so the pre-tool and memory gates fail closed under load.
+For `transform_tool_result`, `transform_llm_output`, `pre_llm_call` and `pre_verify`, current
+Hermes abandons a slow hook and carries on without its answer — so under a provider outage the
+effort and model routing, the grounding check and the completion check can be skipped rather
+than applied, and the turn proceeds as if the plugin were not there. Each of those hooks
+writes a WARNING when that happens; keep `timeout_s` (3 s) well under Hermes's hook deadline
+so a slow decision is reported as a failure, not silently dropped.
+
 ## Custom recipes and policies
 
 Point `recipes_file` at a YAML or JSON file (default `$HERMES_HOME/verdict/recipes.yaml`) and
@@ -535,10 +549,14 @@ threshold of the approval policy over the human-resolved decisions:
 ```
 
 Each proposal moves one threshold and reports what would have changed. A candidate that would
-approve a single command a person denied is ineligible whatever else it fixes; among the rest the
-proposal minimises false denies, then unnecessary escalations, and keeps the current value when
-nothing improves on it. Nothing is applied automatically — edit the policy or your recipe file and
-re-run. The sample only contains commands the model escalated, and the report says so.
+approve a single command a person denied is ineligible whatever else it fixes. A candidate that
+approves *more* of the graded commands than the current thresholds do is a loosening, and is
+only considered once at least 5 human denials are on record — approvals alone are not evidence
+that a lower bar is safe, and with few denials the eligibility guard above has little to hold
+back. Among the rest the proposal minimises false denies, then unnecessary escalations, and keeps
+the current value when nothing improves on it; a held-back loosening says so in its `note`.
+Nothing is applied automatically — edit the policy or your recipe file and re-run. The sample
+only contains commands the model escalated, and the report says so.
 
 `hermes verdict stats` keeps the operational view: verdict/rule distribution, cache hits,
 latency percentiles, spend and uphold rate by verdict.
@@ -571,7 +589,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `pretool_gate`, `pretool_gate_tools` | `off`, `[terminal, write_file, patch]` | pre-tool gate |
 | `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything); pruned rows are archived to `journal.pruned.jsonl` first |
 | `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`) |
-| `memory_gate`, `memory_gate_chars` | `off`, `1500` | memory-write gate (`off` / `shadow` / `block`) and text limit |
+| `memory_gate`, `memory_gate_chars` | `off`, `20000` | memory-write gate (`off` / `shadow` / `block`); a write is reviewed whole or blocked, never cut and approved |
 | `verify_gate`, `verify_gate_chars` | `off`, `6000` | completion check after edits (`off` / `shadow` / `enforce`) |
 | `inbound_triage`, `inbound_triage_chars` | `off`, `2000` | inbound message triage (`off` / `shadow` / `enforce`) |
 | `grounding`, `grounding_chars`, `grounding_result_chars` | `off`, `6000`, `1500` | reply grounding check (`off` / `shadow` / `mark`) |
@@ -590,7 +608,7 @@ The grounding check buffers this turn's tool results in memory (bounded, expirin
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 356 tests, no network in tests
+.venv/bin/python -m pytest -q          # 369 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

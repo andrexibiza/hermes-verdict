@@ -17,16 +17,19 @@ logger = logging.getLogger(__name__)
 def _reviewed_arguments(tool_name: str, args) -> dict:
     """The part of a tool call the decision model actually judges.
 
-    For shell-like tools that is the command text, the field the gate's questions are
-    written about. Other tools have no such field, so their arguments are judged whole.
-    Sending irrelevant fields only burns input tokens and dilutes the question.
+    For shell-like tools that is the command text plus the fields that change what it means —
+    where it runs (`workdir`), whether it outlives the call (`background`), how long it may
+    run (`timeout`) — because `rm -rf .` is a different call in `/srv/prod` than in a scratch
+    directory. Other tools have no such field, so their arguments are judged whole. Sending
+    irrelevant fields only burns input tokens and dilutes the question.
     """
     if not isinstance(args, dict):
         return {}
     if tool_name == "terminal" and isinstance(args.get("command"), str):
         kept = {"command": args["command"]}
-        if isinstance(args.get("timeout"), (int, float)):
-            kept["timeout"] = args["timeout"]
+        for field in ("workdir", "background", "timeout"):
+            if isinstance(args.get(field), (str, bool, int, float)) and args.get(field) not in (None, ""):
+                kept[field] = args[field]
         return kept
     return args
 

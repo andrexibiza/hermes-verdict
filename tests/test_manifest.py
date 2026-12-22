@@ -14,7 +14,7 @@ def manifest():
 def test_manifest_identity_and_surfaces():
     m = manifest()
     assert m["name"] == "verdict"
-    assert m["version"] == "0.8.0"
+    assert m["version"] == "0.8.1"
     assert m["manifest_version"] == 2
     assert m["provides_tools"] == ["decide"]
     assert set(m["provides_hooks"]) == {"pre_tool_call", "pre_llm_call", "transform_tool_result",

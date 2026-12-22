@@ -18,7 +18,7 @@ DEFAULTS = {
     "pretool_gate": "off", "pretool_gate_tools": ("terminal", "write_file", "patch"),
     "journal_max_rows": 0,
     "posttool_review": "off", "posttool_review_tools": (), "posttool_review_chars": 2000,
-    "memory_gate": "off", "memory_gate_chars": 1500,
+    "memory_gate": "off", "memory_gate_chars": 20000,
     "recipes_file": "", "approval_command_chars": 64000,
     "approval_outcomes": True,
     "verify_gate": "off", "verify_gate_chars": 6000,

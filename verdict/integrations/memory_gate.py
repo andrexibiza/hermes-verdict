@@ -81,12 +81,27 @@ def make_hook(ctx, *, gate_factory=None, memory_path=None):
             limit = max(200, int(settings.memory_gate_chars))
             path = Path(memory_path(target)) if callable(memory_path) else _memory_path(target)
             try:
-                existing = Path(path).read_text(encoding="utf-8", errors="replace")[:limit]
+                existing = Path(path).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 existing = ""
+            # The model judges the whole proposal against the whole existing memory or not at
+            # all: a STORE verdict on a cut-down text says nothing about the part it never saw.
+            unread = []
+            if len(proposal) > limit:
+                unread.append(f"the proposal is {len(proposal)} characters, more than the {limit} the gate reviews")
+            if len(existing) > limit:
+                unread.append(f"the existing memory is {len(existing)} characters, more than the {limit} the gate reviews")
+            if unread:
+                reason = "; ".join(unread)
+                if mode == "shadow":
+                    logger.info("verdict memory gate (shadow): could not review this write fully — %s", reason)
+                    return None
+                return {"action": "block",
+                        "message": f"verdict memory gate: could not review this write fully — {reason}. "
+                                   "Store a shorter note, raise memory_gate_chars, or ask the user."}
             gate = gate_factory() if gate_factory else build_gate(ctx)
             state = {"action": action or "add", "target": target,
-                     "proposal": proposal[:limit], "existing": existing}
+                     "proposal": proposal, "existing": existing}
             decision = gate.run("memory_gate", state, tag="memory_gate")
             outcome = decision.outcome
             verdict = outcome.verdict if outcome is not None else ""
