@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-251%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-270%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -30,10 +30,12 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Cron wake gate** | `hermes verdict gate-cron state.json` answers "is there anything worth waking up for?" with `{"wakeAgent": true}` or `false`. Fails closed (a run that cannot be judged is skipped, never silently woken); forces a wake after N skips. |
 | **Skill router** | A `pre_llm_call` hook shortlists skills lexically, asks which one (if any) fits, and injects at most one `[verdict] Skill hint: …` line. Advisory. |
 | **Post-tool review** | A `transform_tool_result` hook asks the `tool_result` recipe whether a tool output looks like a failure and (in `hint` mode) appends one `[verdict]` line with retry advice. Off by default. |
+| **Memory gate** | A `pre_tool_call` hook over the built-in `memory` tool (`shadow` to log, `block` to stop sensitive or conflicting writes) driven by the `memory_gate` recipe. Off by default; fail-open. |
+| **Sweep** | `hermes verdict sweep files <dir>` picks old files and runs `file_cleanup` on each — a cron-ready cleanup digest. |
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
 | **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
 | **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -219,6 +221,20 @@ failure transient — and in `hint` mode appends one line to the result:
 
 Off by default; `decide` results are never reviewed; fail-open.
 
+### Memory gate
+
+```bash
+hermes config set plugins.entries.verdict.settings.memory_gate shadow   # log what it would block
+hermes config set plugins.entries.verdict.settings.memory_gate block    # stop sensitive or conflicting writes
+```
+
+Hermes's built-in `memory` tool writes to `MEMORY.md` / `USER.md`, which enter the system prompt
+on every turn. With `memory_gate` on, a `pre_tool_call` hook sends each write to the
+`memory_gate` recipe — is it durable, a duplicate, in conflict with `existing`, sensitive? — and
+in `block` mode stops a `BLOCK` (sensitive material) or `CONFLICT` (contradicts what is already
+remembered) with a message telling the model to reconcile or leave it out. Removals and reads are
+never gated; `SKIP` and `REVIEW` only log; the hook fails open if the model is unreachable.
+
 ### File handling
 
 `file_classify` takes a file description and a list or mapping of folders and returns the
@@ -239,6 +255,17 @@ hermes verdict file ~/Downloads/archive.zip
 
 The CLI helper reads stat data, a short text snippet for small text files, and the sibling
 folder names; it sends nothing else.
+
+### Sweep
+
+```bash
+hermes verdict sweep files ~/Downloads -n 10 --min-age-days 30 --short
+```
+
+A cron-ready helper for periodic cleanup: takes the largest files older than `--min-age-days` in
+a directory and runs `file_cleanup` on each, printing one verdict per file with the reason. Add
+`--recursive` to descend; without `--short` each result carries the full decision with its trace.
+Schedule it with a Hermes cron job for a weekly cleanup digest.
 
 ### Knowledge graph
 
@@ -298,11 +325,14 @@ hermes verdict try approval state.json  # run a recipe on a state file without a
 hermes verdict try approval state.json --answers answers.json   # simulate the policy, no model call
 hermes verdict file ~/Downloads/archive.zip   # classify + cleanup advice for one file
 hermes verdict graph merge pair.json   # a knowledge-graph decision (or a JSON array of states)
+hermes verdict sweep files ~/Downloads -n 10 --min-age-days 30 --short   # cleanup digest for a directory
 hermes verdict log -n 5               # recent journal rows
 hermes verdict explain d-1a2b3c4d     # verdict, reason and the full rule trace
 hermes verdict outcome d-1a2b3c4d upheld   # or: overturned
 hermes verdict stats                  # verdict/rule distribution, cache hits, latency, uphold rate
 hermes verdict calibrate              # Brier score + reliability table from marked outcomes
+hermes verdict calibrate --svg cal.svg   # write a reliability diagram SVG
+hermes verdict recipes --validate     # check the user recipes file
 hermes verdict cache clear
 hermes verdict prune                  # journal retention, expired cache rows, stale holds
 ```
@@ -352,6 +382,35 @@ hermes verdict try refund_triage state.json --answers '{"angry": {"noul": 0.9}, 
 
 A recipe cannot shadow a built-in name; a broken user file never affects built-in recipes.
 
+Validate the file with `hermes verdict recipes --validate`; it prints `recipes ok: 14 built-in,
+N user (path)` or the exact schema error. Worked examples — including a custom KG entity
+resolution recipe and a custom post-tool check — live in [`examples/`](examples/).
+
+## Calibration and feedback
+
+`hermes verdict outcome <id> upheld|overturned` grades a decision, and `hermes verdict calibrate`
+turns those grades into feedback:
+
+- **Brier score** per question and overall — how close the model's probabilities were to what
+  actually happened (an overturned `DENY` means the risk answer was wrong).
+- **Reliability bins** — mean predicted probability vs observed frequency per decile, overall and
+  per question.
+- **Per-recipe accuracy** — graded decisions, upheld/overturned counts, uphold rate and Brier per
+  recipe, so you can see which recipe's thresholds are drifting.
+- **Advisory suggestions** — plain-language hints from the graded history: over- or
+  under-confidence, questions whose answers were higher on overturned decisions than on upheld
+  ones (a rule that fires late), and recipes upheld below 60%.
+- **Reliability diagram** — `hermes verdict calibrate --svg cal.svg` writes a standalone SVG:
+  predicted vs observed scatter with a diagonal, point size by sample count, per-recipe panel.
+
+```bash
+hermes verdict calibrate
+hermes verdict calibrate --svg cal.svg
+```
+
+`hermes verdict stats` keeps the operational view: verdict/rule distribution, cache hits,
+latency percentiles, spend and uphold rate by verdict.
+
 ## Settings
 
 All under `plugins.entries.verdict.settings` (read on every call; no restart needed):
@@ -380,6 +439,7 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `pretool_gate_fail` | `closed` | in enforce mode, an unreachable or unusable decision blocks the call (`open` = allow) |
 | `journal_max_rows` | `0` | journal retention for `prune` (`0` = keep everything) |
 | `posttool_review`, `posttool_review_tools`, `posttool_review_chars` | `off`, `[]` (all), `2000` | post-tool result review (`off` / `shadow` / `hint`) |
+| `memory_gate`, `memory_gate_chars` | `off`, `1500` | memory-write gate (`off` / `shadow` / `block`) and text limit |
 | `recipes_file` | `""` | YAML/JSON file with custom recipes; blank = `$HERMES_HOME/verdict/recipes.yaml`; reloaded per call |
 | `approval_command_chars` | `64000` | max command characters sent to the approval reviewer |
 
@@ -391,7 +451,7 @@ Every call sends `state` — after Hermes's own redactor, applied inside the gat
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 251 tests, no network in tests
+.venv/bin/python -m pytest -q          # 270 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```
