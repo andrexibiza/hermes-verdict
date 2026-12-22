@@ -1,5 +1,5 @@
 name: verdict
-version: 0.8.5
+version: 0.8.6
 manifest_version: 2
 api_version: 1
 description: >-
@@ -199,6 +199,27 @@ config_schema:
     default: true
     label: Grade escalated approvals from the human's answer
     description: "When a person answers an approval the reviewer escalated, record upheld (they denied) or overturned (they approved) on that decision, so calibrate and tune have human-resolved samples."
+  self_improve:
+    type: str
+    choices: ["off", "report", "apply"]
+    default: "apply"
+    label: Self-improvement loop
+    description: "After a human outcome, replay the journal, record calibration, and tune thresholds. apply lands safe proposals (one change per recipe, no false approves, bounded steps) with automatic rollback; report only records proposals; off disables."
+  self_improve_min_graded:
+    type: int
+    default: 5
+    label: Minimum graded outcomes before applying
+    description: "A recipe needs at least this many human-resolved decisions (with a choice) before its first automatic threshold change."
+  self_improve_min_new:
+    type: int
+    default: 5
+    label: New graded outcomes per change
+    description: "After an applied or reverted change, this many new human-resolved decisions for that recipe are required before another change can be applied."
+  self_improve_max_step:
+    type: float
+    default: 0.1
+    label: Maximum threshold movement per change
+    description: "Largest automatic threshold move in threshold units (score questions are allowed 2.5x this, matching their 0.25 grid). Larger proposals are skipped; 0 disables automatic changes."
   verify_gate:
     type: str
     choices: ["off", shadow, enforce]

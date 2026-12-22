@@ -126,10 +126,20 @@ when the options come from the state, and a `because` string can quote an answer
 
 When the approval reviewer escalates a command and a person answers, their answer grades that
 decision automatically (`approval_outcomes`): a denial upholds it, an approval overturns it.
-`hermes verdict calibrate --tune` replays every approval threshold over those human-resolved
-decisions and proposes the change that removes the most unnecessary escalations without approving
-a single command a person denied. Nothing is applied automatically; the sample only contains
-commands the model escalated, and the report says so.
+After every human outcome, the built-in self-improvement loop replays the journal (no model
+call, no extra spend), records a calibration snapshot, and with `self_improve: apply` (the
+default) may apply one threshold override under guardrails: at least `self_improve_min_graded`
+(5) human-resolved decisions with a choice, at least `self_improve_min_new` (5) new graded
+decisions for that recipe between changes, no command a person denied approved, no increase in
+false denies, strictly lower tuning cost, and a move of at most `self_improve_max_step` (0.1;
+score questions 0.25). Only numeric thresholds in declarative policies change — never questions,
+rules or prompts; the base recipe is untouched. The loop reverts an override automatically if
+it later approves a command a person denied (vs the base) or, after enough new evidence, has a
+worse cost than the base. `self_improve: report` records proposals (and due rollbacks) without
+changing behavior; `off` disables the loop, and existing overrides stay active until reverted.
+`hermes verdict calibrate --tune` remains an advisory replay, and
+`hermes verdict self-improve [run|status|revert <recipe>]` inspects or forces the loop. The
+sample only contains commands the model escalated, and the report says so.
 
 ## Reading the result
 
@@ -140,7 +150,8 @@ cache hits and operator uphold rate; `hermes verdict calibrate` scores recorded 
 marked outcomes (Brier score, reliability bins per question, per-recipe and per-route accuracy and
 advisory suggestions) and `--svg cal.svg` writes a reliability diagram, so thresholds can be tuned
 from evidence instead of guesses. `hermes verdict calibrate --tune` replays the approval
-thresholds over human-resolved decisions. `hermes verdict eval <dataset.json>` runs labeled
+thresholds over human-resolved decisions, and the automatic loop applies/rolls back safe
+threshold overrides after outcomes (`hermes verdict self-improve status`). `hermes verdict eval <dataset.json>` runs labeled
 cases through the real gate (real provider and redaction) and reports verdict-vs-label, raw
 answers, false passes and a replay sweep over every numeric threshold, so a threshold can be
 checked against real readings rather than a fake transport. `hermes verdict sweep files <dir>`

@@ -52,7 +52,8 @@ class Harness:
 
 
 def build_gate(tmp_path, responses=(), settings_obj=None, breaker_failures=3,
-               cooldown_s=60.0, start=1_700_000_000.0, redact=None, secret="test-key"):
+               cooldown_s=60.0, start=1_700_000_000.0, redact=None, secret="test-key",
+               improver=None):
     clock = {"t": start}
     transport = FakeTransport(responses)
     if callable(secret):
@@ -69,8 +70,9 @@ def build_gate(tmp_path, responses=(), settings_obj=None, breaker_failures=3,
                         cooldown_s=cooldown_s, now=lambda: clock["t"]),
         get_secret=get_secret,
         redact=redact,
-        version="0.8.5",
+        version="0.8.6",
         now=lambda: clock["t"],
+        improver=improver,
     )
     return Harness(gate=gate, transport=transport, clock=clock)
 

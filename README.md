@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/tests-417%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
+  <img src="https://img.shields.io/badge/tests-434%20passing-34D399?style=for-the-badge&logo=pytest&logoColor=white" alt="tests">
   <img src="https://img.shields.io/badge/license-MIT-22D3EE?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/hermes-%3E%3D0.23-A5B4FC?style=for-the-badge" alt="hermes">
   <img src="https://img.shields.io/badge/dependencies-stdlib%20only-34D399?style=for-the-badge" alt="dependencies">
@@ -39,7 +39,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **File handling** | `file_classify` picks a folder (from the folders you pass, or a default set) and guards sensitive or risky files; `file_cleanup` returns REVIEW / TRASH / KEEP / ARCHIVE. `hermes verdict file <path>` runs both on a real file. |
 | **Knowledge graph** | Six recipes for the life of a fact: `kg_type`, `kg_ingest`, `kg_assert`, `kg_merge`, `kg_conflict`, `kg_maintain`. `hermes verdict graph <task> <state.json>` runs one state or a JSON array. |
 | **`decide` tool** | Ask typed questions from any workflow — or call a named recipe (`approval`, `tool_gate`, `file_classify`, `file_cleanup`, `tool_result`, or one from your recipes file). Budgets, cache and journal apply to every call. |
-| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` (with `--svg` and `--tune`) · `eval` · `cache` · `prune` · `approval-test` · `gate-cron`. |
+| **CLI & `/verdict`** | `status` · `routes` · `recipes` · `probe` · `try` · `file` · `graph` · `sweep` · `log` · `explain` · `outcome` · `stats` · `calibrate` (with `--svg` and `--tune`) · `eval` · `self-improve` · `cache` · `prune` · `approval-test` · `gate-cron`. |
 
 **Under the hood** — the parts that make it safe to wire into a live agent:
 
@@ -52,7 +52,7 @@ Hermes makes a lot of small judgments: *is this flagged command safe to run? how
 | **Policy engine** | Rules are data: condition → verdict → reason. Conditions are three-valued: a missing or non-numeric key is unknown and never matches, including under `not`; `all`/`any` compose unknowns with Kleene logic. Conditions include `confidence:<question>` and `margin:<question>` (how settled a choice was), the `between` band for abstain rules, and `=<question>` verdicts for routing. `explain` prints the full trace of every rule tested with its values. |
 | **Custom recipes** | Define your own questions and rules in `$HERMES_HOME/verdict/recipes.yaml`; `try --answers` simulates a policy with no model call. |
 | **Budgets by tag** | Caps apply globally and per call tag (`tag_caps`), and `approval_reserve_usd` keeps a slice of the daily budget for approvals so no other workflow can starve the reviewer. |
-| **Calibration loop** | When a person answers an approval the reviewer escalated, their answer grades that decision automatically; `calibrate` reports per-route accuracy and `calibrate --tune` replays thresholds against those human decisions. |
+| **Calibration loop** | When a person answers an approval the reviewer escalated, their answer grades that decision automatically; after every outcome the self-improvement loop records calibration, replays thresholds and safely applies or reverts threshold overrides (`self_improve`); `calibrate` remains the on-demand reliability report. |
 | **Fail closed** | When a gate cannot decide it never silently allows: approvals `ESCALATE`, the pre-tool gate blocks, the memory gate allows only `STORE`, post-tool review marks the result unverified, effort routing raises to the deepest level, model routing falls to the deep model, the completion check nudges, the grounding check marks the reply unverified, the skill router says routing failed, and the cron gate skips the run. Inbound triage is the one gate whose guarded action is a drop, so a message it cannot judge is dispatched. |
 | **Journal** | One SQLite file (`journal.sqlite`, 0600): each decision gets an id, answers, verdict, rule, trace, context, a hash of its state, cost and latency. Mark outcomes (`upheld` / `overturned`) and `stats` reports agreement, spend and cache hits. |
 
@@ -565,8 +565,34 @@ only considered once at least 5 human denials are on record — approvals alone 
 that a lower bar is safe, and with few denials the eligibility guard above has little to hold
 back. Among the rest the proposal minimises false denies, then unnecessary escalations, and keeps
 the current value when nothing improves on it; a held-back loosening says so in its `note`.
-Nothing is applied automatically — edit the policy or your recipe file and re-run. The sample
-only contains commands the model escalated, and the report says so.
+`calibrate --tune` is still an advisory report — it changes nothing.
+
+**Automatic evaluation and self-improvement.** After every human outcome (the approval hook or
+`hermes verdict outcome`), the gate itself runs the loop deterministically over the journal — no
+model call and no extra spend. It records a calibration snapshot and the tuning report in
+`learned.sqlite`, then, with `self_improve: apply` (the default), may apply **one** threshold
+override per cycle under hard guardrails:
+
+- at least `self_improve_min_graded` (5) human-resolved decisions carry a choice, and at least
+  `self_improve_min_new` (5) new graded decisions exist for that recipe since its last change;
+- the candidate never approves a command a person denied, never increases false denies, and
+  strictly improves the tuning cost (false denies weighted 10x unnecessary escalations);
+- the threshold may move at most `self_improve_max_step` (0.1; score questions 0.25, matching
+  their grid), one active override per recipe, and only thresholds in a declarative policy —
+  never questions, rules or prompts;
+- the override is stored in `learned.sqlite` (0600) and applied when the recipe is loaded by
+  real decisions, `eval`, `calibrate`, `tune` and `try`; the base recipe is unchanged.
+
+The loop also undoes itself. If an active override later approves a command a person denied
+that the base policy would have refused — or, after enough new evidence, has a worse tuning
+cost than the base — the override is reverted automatically and no new change is applied until
+`self_improve_min_new` further graded decisions accumulate. Every cycle and change is kept in
+`learned.sqlite`; `hermes verdict self-improve status` shows active overrides and the last run,
+`... self-improve revert <recipe>` removes one manually, and `... self-improve run` forces an
+evaluation and safe change (bypassing only the sample-size gates). Set `self_improve: report`
+to evaluate and record proposals (and due rollbacks) without changing behavior, or `off` to
+disable the loop; an unrecognized mode falls back to `report`. Existing overrides stay active
+until reverted. The sample only contains commands the model escalated, and the report says so.
 
 `hermes verdict stats` keeps the operational view: verdict/rule distribution, cache hits,
 latency percentiles, spend and uphold rate by verdict.
@@ -625,18 +651,22 @@ All under `plugins.entries.verdict.settings` (read on every call; no restart nee
 | `recipes_file` | `""` | YAML/JSON file with custom recipes; blank = `$HERMES_HOME/verdict/recipes.yaml`; reloaded per call |
 | `approval_command_chars` | `64000` | max command characters sent to the approval reviewer |
 | `approval_outcomes` | `true` | grade escalated approvals from the person's answer (deny → upheld, approve → overturned) |
+| `self_improve` | `apply` | auto-evaluate after each human outcome and apply safe threshold overrides (`off` / `report` / `apply`); unknown values fall back to `report` |
+| `self_improve_min_graded` | `5` | human-resolved decisions with a choice needed before a first automatic change |
+| `self_improve_min_new` | `5` | new graded decisions for that recipe required between automatic changes (and after a rollback) |
+| `self_improve_max_step` | `0.1` | largest automatic threshold move in threshold units (score questions 2.5x; `0` disables changes) |
 
 ## Privacy and cost
 
 Every call sends `state` — after Hermes's own redactor, applied inside the gate for every integration — to the configured provider. The approval path sends a redacted, optionally truncated command plus the operator policy. The journal (`plugin-data/verdict/journal.sqlite`, mode 0600) stores answers, verdict, rule, trace, the policy context, a non-reversible hash of the state, cost and latency — never the state itself. `log_payloads: true` additionally writes each redacted request (state, questions, answers) to `payloads.jsonl` (0600). Budgets are enforced with SQLite holds (`plugin-data/verdict/purse.sqlite`); the decision cache lives in `cache.sqlite`; the breaker's counts and trial lease live in `breaker.leases.sqlite`. Every SQLite database — and its `-wal`/`-shm` sidecars — is created 0600 before SQLite opens it. Output tokens are free on decision endpoints; a typical approval call costs a few thousandths of a cent.
 
-The grounding check buffers this turn's tool results in memory (bounded, expiring) to compare a reply against them; nothing from that buffer is written to disk.
+The grounding check buffers this turn's tool results in memory (bounded, expiring) to compare a reply against them; nothing from that buffer is written to disk. The self-improvement store (`plugin-data/verdict/learned.sqlite`, 0600 with 0600 WAL sidecars) holds active threshold overrides, per-recipe change state and cycle reports (calibration counts, tuning counts, applied/reverted thresholds) — never a state or a command.
 
 ## Development
 
 ```bash
 python3 -m venv .venv && .venv/bin/python -m pip install pytest pyyaml
-.venv/bin/python -m pytest -q          # 417 tests, no network in tests
+.venv/bin/python -m pytest -q          # 434 tests, no network in tests
 hermes plugins validate .              # Validation passed.
 hermes plugins doctor . --ci           # OK: discovery, manifest, import, registration
 ```

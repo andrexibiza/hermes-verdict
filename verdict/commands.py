@@ -15,8 +15,8 @@ from .schema import Brief, Question, Reading
 from .settings import Settings
 
 ACTIONS = ("status", "routes", "providers", "probe", "try", "recipes", "file", "graph", "sweep",
-           "log", "explain", "outcome", "stats", "calibrate", "eval", "cache", "prune", "approval-test",
-           "gate-cron")
+           "log", "explain", "outcome", "stats", "calibrate", "eval", "self-improve", "cache", "prune",
+           "approval-test", "gate-cron")
 
 
 def _dump(value) -> str:
@@ -60,6 +60,11 @@ def status_text(ctx) -> str:
                 lines.append("breaker: " + ", ".join(
                     f"{name} {'open' if state['open'] else ('half-open' if state.get('half_open') else 'fails=' + str(state['fails']))}"
                     for name, state in sorted(snapshot.items())))
+        if getattr(gate, "improver", None) is not None:
+            info = gate.improver.status()
+            last = info.get("last") or {}
+            lines.append(f"self-improve: {info.get('mode')} active overrides {len(info.get('active') or [])} "
+                         f"runs {info.get('runs')} last {last.get('action') or '-'}")
         tail = gate.journal.tail(1)
         if tail:
             row = tail[0]
@@ -133,8 +138,11 @@ def try_text(ctx, recipe_name: str, path: str = "-", answers=None) -> str:
         return _dump({"error": f"could not read state: {exc}"})
     if answers is not None:
         try:
-            settings = Settings.from_ctx(ctx)
-            recipe = get_recipe(recipe_name, path=settings.recipes_file or None)
+            try:
+                recipe = build_gate(ctx).recipe(recipe_name)
+            except Exception:
+                settings = Settings.from_ctx(ctx)
+                recipe = get_recipe(recipe_name, path=settings.recipes_file or None)
             if recipe is None:
                 return _dump({"error": f"unknown recipe {recipe_name!r}"})
             prepared, context = recipe.prepare(state) if recipe.prepare else (state, {})
@@ -348,11 +356,15 @@ def outcome_text(ctx, decision_id: str, outcome: str) -> str:
     if not decision_id or not outcome:
         return "usage: hermes verdict outcome <id> <upheld|overturned>"
     try:
-        ok = build_gate(ctx).journal.mark(decision_id, outcome)
+        gate = build_gate(ctx)
+        ok = gate.journal.mark(decision_id, outcome)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
     if not ok:
         return json.dumps({"error": f"no decision {decision_id!r} (or invalid outcome)"})
+    improve = getattr(gate, "maybe_self_improve", None)
+    if callable(improve):
+        improve(trigger="cli-outcome")
     return json.dumps({"id": decision_id, "outcome": outcome})
 
 
@@ -449,9 +461,11 @@ def _reliability_svg(report: dict) -> str:
 def calibrate_text(ctx, svg_path: str | None = None, tune: bool = False) -> str:
     try:
         gate = build_gate(ctx)
+        recipes = gate.recipes() if hasattr(gate, "recipes") else all_recipes(
+            Settings.from_ctx(ctx).recipes_file or None)
         if tune:
-            return _dump(gate.journal.tune("approval"))
-        report = gate.journal.calibration(recipes=all_recipes(Settings.from_ctx(ctx).recipes_file or None))
+            return _dump(gate.journal.tune("approval", recipes=recipes))
+        report = gate.journal.calibration(recipes=recipes)
         if not report["samples"]:
             return ("no graded decisions yet: mark outcomes with "
                     "`hermes verdict outcome <id> upheld|overturned`, then re-run calibrate")
@@ -475,6 +489,31 @@ def eval_text(ctx, path: str = "") -> str:
         return _dump(run_dataset(gate, cases, digest=digest))
     except Exception as exc:
         return json.dumps({"error": f"{type(exc).__name__}: {exc}"})
+
+
+def self_improve_text(ctx, text: str = "") -> str:
+    try:
+        gate = build_gate(ctx)
+        parts = (text or "").strip().split()
+        command = parts[0].lower() if parts else "run"
+        improver = getattr(gate, "improver", None)
+        if improver is None:
+            return _dump({"error": "self-improvement is unavailable on this gate"})
+        if command == "status":
+            return _dump(improver.status())
+        if command == "revert":
+            if len(parts) < 2:
+                return "usage: hermes verdict self-improve [run|status|revert <recipe>]"
+            recipe = parts[1]
+            active = {item["recipe"] for item in improver.store.active_overrides()}
+            if recipe not in active:
+                return _dump({"error": f"no active override for {recipe!r}"})
+            return _dump(improver.revert_recipe(recipe, trigger="cli", reason="manual"))
+        if command in ("run", "now"):
+            return _dump(gate.self_improve(trigger="cli", force=True))
+        return "usage: hermes verdict self-improve [run|status|revert <recipe>]"
+    except Exception as exc:
+        return _dump({"error": f"{type(exc).__name__}: {exc}"})
 
 
 def prune_text(ctx) -> str:
@@ -623,6 +662,8 @@ def make_cli(ctx):
                                  tune=bool(getattr(args, "tune", False)))
         elif action == "eval":
             out = eval_text(ctx, text.strip())
+        elif action == "self-improve":
+            out = self_improve_text(ctx, text)
         elif action == "cache":
             out = cache_text(ctx, text.strip() or "stats")
         elif action == "prune":
@@ -659,4 +700,6 @@ def slash(ctx, raw: str) -> str:
         return graph_text(ctx, rest)
     if action == "recipes":
         return recipes_text(ctx)
+    if action in ("self-improve", "improve"):
+        return self_improve_text(ctx, rest)
     return "usage: /verdict [status|probe <text>|log|stats|calibrate|explain <id>|recipes|graph <task> <state.json>]"

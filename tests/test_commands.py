@@ -35,7 +35,7 @@ class Ctx:
 def test_status_lists_chain_spend_and_cache(wired):
     wired([ok(QS_ANSWER)])
     text = commands.status_text(Ctx())
-    assert "verdict 0.8.5" in text
+    assert "verdict 0.8.6" in text
     assert "chain: opencode_go:jev-1.16" in text
     assert "cache: 0 entries" in text
     assert "journal: 0 decisions" in text
@@ -145,6 +145,6 @@ def argparse_parser():
 
 def test_slash_commands(wired):
     wired([ok(QS_ANSWER)])
-    assert "verdict 0.8.5" in commands.slash(Ctx(), "")
+    assert "verdict 0.8.6" in commands.slash(Ctx(), "")
     assert "is_request" in commands.slash(Ctx(), "probe is this urgent")
     assert "usage" in commands.slash(Ctx(), "wat")

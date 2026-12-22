@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.6 — 2026-12-22
+
+**The decision loop now automatically evaluates itself and self-improves.** After every
+human outcome — a person's answer to an escalated approval (`approval_outcomes`) or
+`hermes verdict outcome` — the gate runs a deterministic evaluation over the journal, stores
+a calibration snapshot, and (with `self_improve: apply`, the new default) applies **one**
+safe threshold override per cycle. No model call, no extra spend.
+
+- **Automatic evaluation.** Each cycle records calibration counts/Brier/per-recipe results
+  from the existing journal outcomes plus a full tuning replay for every human-resolved
+  policy recipe. Runs and overrides live in `learned.sqlite`, created 0600 (and 0600
+  `-wal`/`-shm` sidecars) through `sqlite_private`.
+- **Self-improvement guardrails.** A change needs at least `self_improve_min_graded` (5)
+  graded decisions with a human approve/deny choice, never approves a command a person
+  denied, never increases false denies, strictly reduces tuning cost (false denies weighted
+  10x unnecessary escalations), moves a threshold by at most `self_improve_max_step` (0.1;
+  score questions 0.25), and applies at most one active override per recipe. Another change
+  for that recipe needs `self_improve_min_new` (5) new graded decisions. Only numeric
+  thresholds in a declarative policy change — never questions, rules or prompts.
+- **Effective everywhere.** Active overrides are applied when policies load for real
+  decisions, `eval`, `calibrate`, `calibrate --tune`, `try` and `try --answers`, so
+  decisions, evaluation reports and tuning all see the same thresholds. The base recipe
+  file/constants stay untouched.
+- **Automatic rollback.** If an active override later approves a command a person denied
+  that the base policy would have refused, or after enough new graded outcomes has worse
+  cost than the base, it is reverted automatically and not re-applied until
+  `self_improve_min_new` more graded outcomes accumulate. Every cycle is logged in
+  `learned.sqlite`.
+- **Operator controls.** `hermes verdict self-improve` runs a cycle now; `self-improve
+  status` lists active overrides and the last run; `self-improve revert <recipe>` removes
+  an override. `self_improve: report` evaluates and records proposals (and due rollbacks)
+  without changing behavior; `off` disables the loop; unknown values fall back to `report`.
+  Existing overrides stay active until reverted. `status` and `/verdict` show the mode and
+  active override count. `calibrate --tune` remains advisory.
+
 ## 0.8.5 — 2026-12-22
 
 Fixes from a review of the core modules (policy, schema, breaker, purse, cache, wire,

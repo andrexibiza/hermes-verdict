@@ -7,12 +7,13 @@ from pathlib import Path
 from .breaker import Breaker
 from .cache import DecisionCache
 from .gate import Gate
+from .improve import Improver, LearningStore
 from .journal import Journal
 from .purse import Purse
 from .settings import Settings
 from .transport import HttpTransport
 
-VERSION = "0.8.5"
+VERSION = "0.8.6"
 
 
 def get_secret(name: str) -> str:
@@ -64,5 +65,6 @@ def build_gate(ctx, *, data_dir=None, transport=None, get_secret_fn=None,
         redact=redact,
         version=version,
         payload_path=(directory / "payloads.jsonl") if settings.log_payloads else None,
+        improver=Improver(LearningStore(directory / "learned.sqlite"), settings, now=now),
         **gate_kwargs,
     )

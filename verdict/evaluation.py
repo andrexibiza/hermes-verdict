@@ -134,8 +134,8 @@ def run_dataset(gate, cases: list[dict], *, digest: str = "", now: str | None = 
         recipe_name = str(case["recipe"])
         expected = str(case["expected"]).strip()
         accepted = {expected} | {str(value).strip() for value in case.get("accept") or []}
-        recipe_path = getattr(getattr(gate, "settings", None), "recipes_file", "") or None
-        recipe = get_recipe(recipe_name, path=recipe_path)
+        recipe = gate.recipe(recipe_name) if hasattr(gate, "recipe") else get_recipe(
+            recipe_name, path=getattr(getattr(gate, "settings", None), "recipes_file", "") or None)
         entry: dict[str, Any] = {"id": case_id, "recipe": recipe_name, "expected": expected,
                                  "accept": sorted(accepted)}
         if recipe is None:
@@ -188,9 +188,9 @@ def run_dataset(gate, cases: list[dict], *, digest: str = "", now: str | None = 
         }
     confusion = Counter(f"{row['expected']} -> {row.get('verdict') or 'ERROR'}" for row in results)
     sweeps = {}
-    recipe_path = getattr(getattr(gate, "settings", None), "recipes_file", "") or None
     for name in sorted({row["recipe"] for row in results}):
-        recipe = get_recipe(name, path=recipe_path)
+        recipe = gate.recipe(name) if hasattr(gate, "recipe") else get_recipe(
+            name, path=getattr(getattr(gate, "settings", None), "recipes_file", "") or None)
         rows = [row for row in results
                 if row["recipe"] == name and row.get("verdict") is not None and not row.get("error")]
         if recipe is not None:

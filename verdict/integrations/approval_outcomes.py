@@ -155,6 +155,9 @@ def make_hook(ctx, *, gate_factory=None):
             if gate.journal.mark(decision_id, outcome, choice=str(choice)):
                 logger.info("verdict approval outcome: %s %s (human choice %r)",
                             decision_id, outcome, choice)
+                improve = getattr(gate, "maybe_self_improve", None)
+                if callable(improve):
+                    improve(trigger="approval-outcome")
         except Exception as exc:
             # The approval flow is safety-critical; this observer is not.
             logger.warning("verdict approval outcomes: could not record the human choice (%s: %s)",

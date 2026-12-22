@@ -21,6 +21,8 @@ DEFAULTS = {
     "memory_gate": "off", "memory_gate_chars": 20000,
     "recipes_file": "", "approval_command_chars": 64000,
     "approval_outcomes": True,
+    "self_improve": "apply", "self_improve_min_graded": 5, "self_improve_min_new": 5,
+    "self_improve_max_step": 0.1,
     "verify_gate": "off", "verify_gate_chars": 6000,
     "inbound_triage": "off", "inbound_triage_chars": 2000,
     "grounding": "off", "grounding_chars": 6000, "grounding_result_chars": 1500,
@@ -55,6 +57,22 @@ def _mode(mapping, key: str) -> str:
     logger.warning("verdict: %s=%r is not a mode (%s); using the strictest mode %r",
                    key, mapping.get(key), ", ".join(allowed), strictest)
     return strictest
+
+
+def _self_improve(value) -> str:
+    """Self-improvement mode. Missing means the shipped default (apply); an explicit empty
+    value means off, like the gate modes. An unrecognized value evaluates and reports but
+    never applies: an operator typo must not silently start changing thresholds."""
+    if value is None:
+        return DEFAULTS["self_improve"]
+    raw = str(value).strip().lower()
+    if raw == "":
+        return "off"
+    if raw in ("off", "report", "apply"):
+        return raw
+    logger.warning("verdict: self_improve=%r is not a mode (off, report, apply); using 'report'",
+                   value)
+    return "report"
 
 
 def _bool(value, default: bool) -> bool:
@@ -142,6 +160,10 @@ class Settings:
     recipes_file: str
     approval_command_chars: int
     approval_outcomes: bool
+    self_improve: str
+    self_improve_min_graded: int
+    self_improve_min_new: int
+    self_improve_max_step: float
     verify_gate: str
     verify_gate_chars: int
     inbound_triage: str
@@ -209,6 +231,13 @@ class Settings:
             recipes_file=str(mapping.get("recipes_file") or "").strip(),
             approval_command_chars=_int(mapping.get("approval_command_chars"), DEFAULTS["approval_command_chars"]),
             approval_outcomes=_bool(mapping.get("approval_outcomes"), True),
+            self_improve=_self_improve(mapping.get("self_improve")),
+            self_improve_min_graded=max(1, _int(mapping.get("self_improve_min_graded"),
+                                                DEFAULTS["self_improve_min_graded"])),
+            self_improve_min_new=max(1, _int(mapping.get("self_improve_min_new"),
+                                             DEFAULTS["self_improve_min_new"])),
+            self_improve_max_step=max(0.0, _float(mapping.get("self_improve_max_step"),
+                                                   DEFAULTS["self_improve_max_step"])),
             verify_gate=verify,
             verify_gate_chars=_int(mapping.get("verify_gate_chars"), DEFAULTS["verify_gate_chars"]),
             inbound_triage=triage,

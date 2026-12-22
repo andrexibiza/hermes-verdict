@@ -26,7 +26,7 @@ from .endpoints import resolve_chain
 from .errors import (ReadingError, RouteError, SpecError, TransportError, UnsupportedBrief)
 from .journal import Journal
 from .purse import Purse
-from .recipes import Recipe, get as get_recipe
+from .recipes import Recipe, all_recipes, get as get_recipe
 from .schema import Brief, Question, Reading
 from .settings import Settings
 from .transport import Response
@@ -125,9 +125,9 @@ class Gate:
     def __init__(self, settings: Settings, *, transport: Transport, purse: Purse,
                  cache: DecisionCache, journal: Journal, breaker: Breaker | None = None,
                  get_secret: Callable[[str], str] | None = None,
-                 redact: Callable[[str], str] | None = None, version: str = "0.8.5",
+                 redact: Callable[[str], str] | None = None, version: str = "0.8.6",
                  payload_path: str | os.PathLike | None = None,
-                 now: Callable[[], float] = time.time):
+                 now: Callable[[], float] = time.time, improver: Any = None):
         self.settings = settings
         self.transport = transport
         self.purse = purse
@@ -139,8 +139,39 @@ class Gate:
         self.version = version
         self.payload_path = payload_path
         self._now = now
+        self.improver = improver
 
     # -- public -----------------------------------------------------------
+    def base_recipes(self, path: str | os.PathLike | None = None) -> dict[str, Recipe]:
+        found_path = path if path is not None else (self.settings.recipes_file or None)
+        return all_recipes(found_path)
+
+    def recipes(self, path: str | os.PathLike | None = None) -> dict[str, Recipe]:
+        found = self.base_recipes(path)
+        return self.improver.effective_recipes(found) if self.improver is not None else found
+
+    def recipe(self, name: str, path: str | os.PathLike | None = None) -> Recipe | None:
+        found_path = path if path is not None else (self.settings.recipes_file or None)
+        found = get_recipe(name, path=found_path)
+        if found is None:
+            return None
+        return self.improver.effective_recipe(found) if self.improver is not None else found
+
+    def self_improve(self, *, trigger: str = "manual", force: bool = False) -> dict | None:
+        if self.improver is None:
+            return {"action": "unavailable", "note": "no self-improvement store on this gate"}
+        return self.improver.run(self.journal, self.base_recipes(), trigger=trigger, force=force)
+
+    def maybe_self_improve(self, *, trigger: str = "auto") -> dict | None:
+        """Run the loop after an outcome; failures are logged, never raised into the flow."""
+        if self.improver is None:
+            return None
+        try:
+            return self.self_improve(trigger=trigger, force=False)
+        except Exception as exc:
+            logger.warning("verdict self-improve failed (%s: %s)", type(exc).__name__, exc)
+            return None
+
     def ask(self, brief: Brief, *, tag: str = "", dry_run: bool = False,
             use_cache: bool = True, model: str = "") -> Decision:
         return self._execute(brief, recipe=None, context={}, tag=tag, dry_run=dry_run,
@@ -149,14 +180,18 @@ class Gate:
     def run(self, recipe: Recipe | str, state: Any, *, tag: str = "", context: Mapping | None = None,
             dry_run: bool = False, use_cache: bool = True, model: str = "") -> Decision:
         if isinstance(recipe, str):
-            found = get_recipe(recipe, path=self.settings.recipes_file or None)
+            found = self.recipe(recipe)
             if found is None:
                 raise SpecError(f"unknown recipe {recipe!r}")
-            recipe = found
-        prepared, auto = recipe.prepare(state) if recipe.prepare else (state, {})
+            chosen = found
+        elif self.improver is not None:
+            chosen = self.improver.effective_recipe(recipe)
+        else:
+            chosen = recipe
+        prepared, auto = chosen.prepare(state) if chosen.prepare else (state, {})
         merged = {**auto, **dict(context or {})}
-        brief = Brief.build(prepared, recipe.ask(prepared))
-        return self._execute(brief, recipe=recipe, context=merged, tag=tag or recipe.name,
+        brief = Brief.build(prepared, chosen.ask(prepared))
+        return self._execute(brief, recipe=chosen, context=merged, tag=tag or chosen.name,
                              dry_run=dry_run, use_cache=use_cache, model=model)
 
     # -- internals --------------------------------------------------------
